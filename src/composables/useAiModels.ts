@@ -264,3 +264,95 @@ export function testAiModelConnection(
     })
   })
 }
+
+export interface OpenAiChatMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface OpenAiChatResult {
+  ok: boolean
+  content: string
+  error: string
+}
+
+function extractTextContent(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim()
+  if (Array.isArray(raw)) {
+    return raw
+      .map((part) => {
+        if (typeof part === 'string') return part
+        if (part && typeof part === 'object' && typeof (part as any).text === 'string') {
+          return (part as any).text
+        }
+        return ''
+      })
+      .join('')
+      .trim()
+  }
+  return ''
+}
+
+// 通用非流式对话请求（供灵感火花等需要 AI 能力的模块复用）
+export function requestOpenAiChat(
+  model: Pick<AiModelItem, 'baseUrl' | 'modelName' | 'apiKey'>,
+  messages: OpenAiChatMessage[],
+  timeoutMs = 45000
+): Promise<OpenAiChatResult> {
+  const baseUrl = model.baseUrl.trim()
+  const modelName = model.modelName.trim()
+  const apiKey = model.apiKey.trim()
+
+  if (!baseUrl || !modelName || !apiKey) {
+    return Promise.resolve({ ok: false, content: '', error: '默认模型的接口地址、模型名或 API Key 未填写完整' })
+  }
+
+  const url = normalizeChatCompletionsUrl(baseUrl)
+
+  return new Promise((resolve) => {
+    uni.request({
+      url,
+      method: 'POST',
+      timeout: timeoutMs,
+      header: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      data: {
+        model: modelName,
+        messages,
+        stream: false
+      },
+      success: (res) => {
+        const statusCode = res.statusCode || 0
+        if (statusCode >= 200 && statusCode < 300) {
+          const choices = (res.data as any)?.choices
+          const text = Array.isArray(choices) && choices[0]
+            ? extractTextContent(choices[0].message?.content)
+            : ''
+          if (text) {
+            resolve({ ok: true, content: text, error: '' })
+          } else {
+            resolve({ ok: false, content: '', error: '模型未返回有效文本，请重试或更换默认模型' })
+          }
+          return
+        }
+        resolve({ ok: false, content: '', error: extractErrorMessage(res.data, statusCode) })
+      },
+      fail: (err) => {
+        const errMsg = err?.errMsg || ''
+        if (errMsg.includes('url not in domain list')) {
+          resolve({
+            ok: false,
+            content: '',
+            error: '域名未加入 request 合法域名：请在微信开发者工具勾选“不校验合法域名”后重试，或真机开启调试模式。'
+          })
+        } else if (errMsg.includes('timeout')) {
+          resolve({ ok: false, content: '', error: `模型响应超时（${Math.round(timeoutMs / 1000)}s），推理模型耗时较长，可稍后重试或换一个响应更快的模型。` })
+        } else {
+          resolve({ ok: false, content: '', error: `网络请求失败（${errMsg || '未知错误'}），请检查网络或接口地址。` })
+        }
+      }
+    })
+  })
+}

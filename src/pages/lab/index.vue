@@ -1,19 +1,29 @@
 <template>
   <wd-config-provider>
     <view class="page">
-      <!-- 灵感火花脑洞卡片 -->
+      <!-- 灵感火花脑洞卡片（AI 实时生成） -->
       <view class="prompt-card">
         <view class="prompt-head">
           <view class="prompt-label">
             <wd-icon name="bulb" size="30rpx" color="#ffffff" />
             <text class="prompt-label-text">灵感火花</text>
+            <view class="prompt-ai-badge">AI 生成</view>
           </view>
-          <view class="prompt-refresh" hover-class="prompt-refresh-hover" @click="nextPrompt">
-            <wd-icon name="refresh" size="24rpx" color="#ffffff" />
-            <text class="prompt-refresh-text">换一条</text>
+          <view
+            class="prompt-refresh"
+            :class="{ 'prompt-refresh-disabled': promptLoading }"
+            hover-class="prompt-refresh-hover"
+            @click="nextPrompt"
+          >
+            <view class="refresh-icon-wrap" :class="{ 'icon-spin': promptLoading }">
+              <wd-icon name="refresh" size="24rpx" color="#ffffff" />
+            </view>
+            <text class="prompt-refresh-text">{{ promptLoading ? '思考中' : '换一条' }}</text>
           </view>
         </view>
-        <text :key="promptIndex" class="prompt-text">{{ LAB_PROMPTS[promptIndex] }}</text>
+        <text :key="promptText" class="prompt-text" :class="{ 'prompt-text-loading': promptLoading }">
+          {{ promptText }}
+        </text>
       </view>
 
       <!-- 分类筛选 -->
@@ -194,9 +204,9 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
+import { useToast } from '@wot-ui/ui/components/wd-toast'
 import { useTheme } from '../../composables/useTheme'
 import {
-  LAB_PROMPTS,
   NOTE_TAGS,
   deleteNoteById,
   formatNoteTime,
@@ -206,19 +216,114 @@ import {
   toggleNotePin,
   type IdeaNote
 } from '../../composables/useIdeaNotes'
+import { loadAiModels, requestOpenAiChat } from '../../composables/useAiModels'
 
 const { themeVars } = useTheme()
 useConfigProvider({ themeVars })
 
 const dialog = useDialog()
+const toast = useToast()
 
 const notes = ref<IdeaNote[]>(loadNotes())
 const activeTag = ref('all')
-const promptIndex = ref(0)
 const enteringIds = ref<string[]>([])
 const removingIds = ref<string[]>([])
 let isFirstLoad = true
 let animSeedIndex = 0
+
+// ---------------- AI 灵感火花 ----------------
+
+const PROMPT_CACHE_KEY = 'idea_lab_ai_prompt_cache'
+const DEFAULT_PROMPT_HINT = '点右上角「换一条」，让 AI 帮你迸一个新脑洞吧 ✨'
+
+const cachedPrompt = uni.getStorageSync(PROMPT_CACHE_KEY)
+const promptText = ref<string>(typeof cachedPrompt === 'string' && cachedPrompt ? cachedPrompt : DEFAULT_PROMPT_HINT)
+const promptLoading = ref(false)
+
+const cleanAiPrompt = (raw: string): string => {
+  let s = raw.replace(/\s+/g, ' ').trim()
+  // 去掉模型可能带的序号与前缀（如 “1.”、“脑洞：”、“Q:”）
+  s = s.replace(/^(\d+[.、)]|[-•*])\s*/, '').trim()
+  s = s.replace(/^(脑洞|灵感|创意|问题|问句)\s*[:：]\s*/, '').trim()
+  // 去掉首尾成对引号或书名号
+  const pairs: Array<[string, string]> = [
+    ['「', '」'],
+    ['“', '”'],
+    ['"', '"'],
+    ["'", "'"],
+    ['《', '》']
+  ]
+  for (const [left, right] of pairs) {
+    if (s.length >= 2 && s.startsWith(left) && s.endsWith(right)) {
+      s = s.slice(left.length, s.length - right.length).trim()
+      break
+    }
+  }
+  return s
+}
+
+const showConfigGuide = () => {
+  dialog
+    .confirm({
+      title: '需要先配置 AI 模型',
+      msg: '灵感火花现在由 AI 实时生成。请先在「我的 → AI 模型接入」添加模型，并确认列表第一位是你想用的默认模型。',
+      confirmButtonText: '去配置'
+    })
+    .then(() => {
+      uni.navigateTo({ url: '/pages/ai-model/index' })
+    })
+    .catch(() => {})
+}
+
+const nextPrompt = async () => {
+  if (promptLoading.value) return
+  const defaultModel = loadAiModels()[0]
+  if (!defaultModel) {
+    showConfigGuide()
+    return
+  }
+
+  promptLoading.value = true
+  const previous = promptText.value !== DEFAULT_PROMPT_HINT ? promptText.value : ''
+
+  const result = await requestOpenAiChat(defaultModel, [
+    {
+      role: 'system',
+      content:
+        '你是一个充满想象力和生活情趣的脑洞创意官。请给出 1 条新颖、具体、有画面感的脑洞小问题或灵感点子，最好把日常事物和反常的想象结合在一起，轻松有趣，不要老套。要求：只输出这一条脑洞本身，控制在 20~45 个汉字以内，不要序号、不要引号、不要解释、不要任何前缀或 Markdown 格式。'
+    },
+    {
+      role: 'user',
+      content: previous
+        ? `请生成一个和这条完全不同方向的新脑洞，避免重复或相似：「${previous}」`
+        : '请给我一个新奇有趣的脑洞问题或灵感点子。'
+    }
+  ])
+
+  promptLoading.value = false
+
+  if (result.ok) {
+    const cleaned = cleanAiPrompt(result.content)
+    if (!cleaned) {
+      toast.show({ msg: '这次模型返回为空，再点一次试试', position: 'middle' })
+      return
+    }
+    promptText.value = cleaned
+    uni.setStorageSync(PROMPT_CACHE_KEY, cleaned)
+    return
+  }
+
+  // 失败保留当前文案，并给出明确原因
+  if (result.error.length > 42 || result.error.includes('合法域名')) {
+    dialog.alert({
+      title: 'AI 生成失败',
+      msg: result.error,
+      confirmButtonText: '知道了'
+    })
+  } else {
+    toast.show({ msg: result.error, duration: 3000, position: 'middle' })
+  }
+}
 
 const filterOptions = [
   { key: 'all', label: '全部' },
@@ -242,14 +347,6 @@ onShow(() => {
 })
 
 const getPaper = (key: string) => getPaperColor(key)
-
-const nextPrompt = () => {
-  let next = Math.floor(Math.random() * LAB_PROMPTS.length)
-  if (next === promptIndex.value && LAB_PROMPTS.length > 1) {
-    next = (next + 1) % LAB_PROMPTS.length
-  }
-  promptIndex.value = next
-}
 
 const filteredNotes = computed(() => {
   return notes.value.filter((item) => {
@@ -377,6 +474,16 @@ const confirmDelete = (note: IdeaNote) => {
   letter-spacing: 1rpx;
 }
 
+.prompt-ai-badge {
+  margin-left: 14rpx;
+  padding: 3rpx 14rpx;
+  font-size: 19rpx;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.22);
+  border-radius: 999rpx;
+}
+
 .prompt-refresh {
   display: flex;
   align-items: center;
@@ -395,6 +502,26 @@ const confirmDelete = (note: IdeaNote) => {
   color: #ffffff;
 }
 
+.prompt-refresh-disabled {
+  opacity: 0.82;
+}
+
+.refresh-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-spin {
+  animation: iconSpin 1.1s linear infinite;
+}
+
+@keyframes iconSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .prompt-text {
   display: block;
   margin-top: 16rpx;
@@ -403,6 +530,11 @@ const confirmDelete = (note: IdeaNote) => {
   line-height: 1.45;
   color: #ffffff;
   animation: flipText 0.38s ease;
+  transition: opacity 0.2s ease;
+}
+
+.prompt-text-loading {
+  opacity: 0.5;
 }
 
 @keyframes flipText {
