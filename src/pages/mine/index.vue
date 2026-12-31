@@ -3,10 +3,10 @@
   <view class="page">
     <view class="profile-card">
       <view class="avatar">
-        <text class="avatar-text">羽</text>
+        <text class="avatar-text">储</text>
       </view>
       <view class="profile-info">
-        <text class="nickname">从羽</text>
+        <text class="nickname">储物间主人</text>
         <text class="slogan">把常用的小工具，都收进储物间</text>
       </view>
     </view>
@@ -73,7 +73,7 @@
     </view>
 
     <view class="footer">
-      <text>从羽的储物间 · 实用工具合集</text>
+      <text>储物间 · 实用工具合集</text>
     </view>
 
     <wd-dialog />
@@ -116,7 +116,7 @@ const onSelectTheme = (key: string) => {
 
 const showAbout = () => {
   dialog.alert({
-    title: '关于从羽的储物间',
+    title: '关于储物间',
     msg: '一个收集实用小工具的微信小程序，希望帮你随手解决生活里的小问题。工具持续添加中～',
     confirmButtonText: '知道了'
   })

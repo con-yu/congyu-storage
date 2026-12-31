@@ -4,7 +4,7 @@
     <view class="banner">
       <view class="banner-circle banner-circle-lg"></view>
       <view class="banner-circle banner-circle-sm"></view>
-      <view class="banner-title">从羽的储物间</view>
+      <view class="banner-title">储物间</view>
       <view class="banner-subtitle">实用小工具合集 · 持续收纳中</view>
     </view>
 
