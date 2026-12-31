@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { CLOUD_API_BASE } from '../config'
+import { logApiError, logApiRequest, logApiResponse } from './apiLog'
 
 const TOKEN_KEY = 'storage_cloud_token'
 
@@ -39,13 +40,17 @@ export function ensureCloudLogin(force = false): Promise<void> {
           reject(new Error('获取微信登录凭证失败'))
           return
         }
+        const url = `${CLOUD_API_BASE}/auth/login`
+        const start = Date.now()
+        logApiRequest('微信静默登录', 'POST', url, { code: '[微信临时登录凭证]' })
         uni.request({
-          url: `${CLOUD_API_BASE}/auth/login`,
+          url,
           method: 'POST',
           timeout: 12000,
           header: { 'Content-Type': 'application/json', Accept: 'application/json' },
           data: { code },
           success: (res) => {
+            logApiResponse('微信静默登录', 'POST', url, res.statusCode, res.data, Date.now() - start)
             const data = res.data as any
             if (res.statusCode === 200 && data && typeof data.token === 'string') {
               setCloudToken(data.token)
@@ -54,10 +59,16 @@ export function ensureCloudLogin(force = false): Promise<void> {
               reject(new Error((data && data.error) || `登录失败(${res.statusCode})`))
             }
           },
-          fail: () => reject(new Error('网络连接失败'))
+          fail: (err) => {
+            logApiError('微信静默登录', 'POST', url, err)
+            reject(new Error('网络连接失败'))
+          }
         })
       },
-      fail: () => reject(new Error('微信登录失败'))
+      fail: (err) => {
+        logApiError('微信静默登录', 'uni.login', 'weixin', err)
+        reject(new Error('微信登录失败'))
+      }
     })
   }).finally(() => {
     loginTask = null
@@ -75,11 +86,14 @@ export interface CloudRequestOptions {
 export function cloudRequest<T = any>(path: string, options: CloudRequestOptions = {}): Promise<T> {
   const method = options.method || 'GET'
   const urlPath = path.startsWith('/') ? path : `/${path}`
+  const fullUrl = `${CLOUD_API_BASE}${urlPath}`
 
   const doRequest = (isRetry: boolean): Promise<T> => {
     return new Promise<T>((resolve, reject) => {
+      const start = Date.now()
+      logApiRequest('云端接口', method, fullUrl, options.data)
       uni.request({
-        url: `${CLOUD_API_BASE}${urlPath}`,
+        url: fullUrl,
         method,
         data: options.data,
         timeout: options.timeout || 15000,
@@ -89,6 +103,7 @@ export function cloudRequest<T = any>(path: string, options: CloudRequestOptions
           Authorization: `Bearer ${getCloudToken()}`
         },
         success: (res) => {
+          logApiResponse('云端接口', method, fullUrl, res.statusCode, res.data, Date.now() - start)
           if (res.statusCode === 401 && !isRetry) {
             // token 失效：重新静默登录一次再重试
             clearCloudToken()
@@ -105,7 +120,10 @@ export function cloudRequest<T = any>(path: string, options: CloudRequestOptions
             reject(new Error((data && data.error) || `请求失败(${res.statusCode})`))
           }
         },
-        fail: () => reject(new Error('网络请求失败'))
+        fail: (err) => {
+          logApiError('云端接口', method, fullUrl, err)
+          reject(new Error('网络请求失败'))
+        }
       })
     })
   }
@@ -115,10 +133,14 @@ export function cloudRequest<T = any>(path: string, options: CloudRequestOptions
 
 // 上传本地图片文件到后端，返回 HTTPS URL
 export function uploadCloudImage(filePath: string): Promise<string> {
+  const url = `${CLOUD_API_BASE}/upload`
+
   const doUpload = (isRetry: boolean): Promise<string> => {
     return new Promise<string>((resolve, reject) => {
+      const start = Date.now()
+      logApiRequest('图片上传', 'POST', url, { filePath })
       uni.uploadFile({
-        url: `${CLOUD_API_BASE}/upload`,
+        url,
         filePath,
         name: 'file',
         timeout: 30000,
@@ -127,6 +149,15 @@ export function uploadCloudImage(filePath: string): Promise<string> {
           Authorization: `Bearer ${getCloudToken()}`
         },
         success: (res) => {
+          let logData: unknown = res.data
+          if (typeof res.data === 'string') {
+            try {
+              logData = JSON.parse(res.data)
+            } catch {
+              // 保留原始字符串用于日志
+            }
+          }
+          logApiResponse('图片上传', 'POST', url, res.statusCode, logData, Date.now() - start)
           if (res.statusCode === 401 && !isRetry) {
             clearCloudToken()
             ensureCloudLogin(true)
@@ -147,7 +178,10 @@ export function uploadCloudImage(filePath: string): Promise<string> {
             reject(new Error(`图片上传失败(${res.statusCode})`))
           }
         },
-        fail: () => reject(new Error('图片上传网络失败'))
+        fail: (err) => {
+          logApiError('图片上传', 'POST', url, err)
+          reject(new Error('图片上传网络失败'))
+        }
       })
     })
   }

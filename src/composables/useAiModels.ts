@@ -1,4 +1,5 @@
 import { cloudAvailable, cloudRequest } from '../utils/request'
+import { logApiError, logApiRequest, logApiResponse } from '../utils/apiLog'
 
 export interface AiProviderPreset {
   key: string
@@ -269,8 +270,15 @@ export function testAiModelConnection(
 
   const start = Date.now()
   const url = normalizeChatCompletionsUrl(baseUrl)
+  const payload = {
+    model: modelName,
+    messages: [{ role: 'user' as const, content: 'Hi' }],
+    max_tokens: 1,
+    stream: false
+  }
 
   return new Promise((resolve) => {
+    logApiRequest('AI 连通性测试', 'POST', url, { apiKey, ...payload })
     uni.request({
       url,
       method: 'POST',
@@ -279,15 +287,11 @@ export function testAiModelConnection(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      data: {
-        model: modelName,
-        messages: [{ role: 'user', content: 'Hi' }],
-        max_tokens: 1,
-        stream: false
-      },
+      data: payload,
       success: (res) => {
         const statusCode = res.statusCode || 0
         const latencyMs = Date.now() - start
+        logApiResponse('AI 连通性测试', 'POST', url, statusCode, res.data, latencyMs)
         if (statusCode >= 200 && statusCode < 300) {
           resolve({ ok: true, message: `连接正常 · ${latencyMs}ms`, latencyMs })
           return
@@ -298,6 +302,7 @@ export function testAiModelConnection(
         })
       },
       fail: (err) => {
+        logApiError('AI 连通性测试', 'POST', url, err)
         const errMsg = err?.errMsg || ''
         if (errMsg.includes('url not in domain list')) {
           resolve({
@@ -357,8 +362,15 @@ export function requestOpenAiChat(
   }
 
   const url = normalizeChatCompletionsUrl(baseUrl)
+  const payload = {
+    model: modelName,
+    messages,
+    stream: false
+  }
+  const start = Date.now()
 
   return new Promise((resolve) => {
+    logApiRequest('AI 对话', 'POST', url, { apiKey, ...payload })
     uni.request({
       url,
       method: 'POST',
@@ -367,13 +379,10 @@ export function requestOpenAiChat(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      data: {
-        model: modelName,
-        messages,
-        stream: false
-      },
+      data: payload,
       success: (res) => {
         const statusCode = res.statusCode || 0
+        logApiResponse('AI 对话', 'POST', url, statusCode, res.data, Date.now() - start)
         if (statusCode >= 200 && statusCode < 300) {
           const choices = (res.data as any)?.choices
           const text = Array.isArray(choices) && choices[0]
@@ -389,6 +398,7 @@ export function requestOpenAiChat(
         resolve({ ok: false, content: '', error: extractErrorMessage(res.data, statusCode) })
       },
       fail: (err) => {
+        logApiError('AI 对话', 'POST', url, err)
         const errMsg = err?.errMsg || ''
         if (errMsg.includes('url not in domain list')) {
           resolve({
@@ -518,6 +528,7 @@ export function requestOpenAiChatStream(
   }
 
   const url = normalizeChatCompletionsUrl(baseUrl)
+  const startAt = Date.now()
   let task: WechatMiniprogram.RequestTask | null = null
   let abortedByUser = false
 
@@ -533,6 +544,25 @@ export function requestOpenAiChatStream(
     const settle = (result: OpenAiChatResult) => {
       if (settled) return
       settled = true
+      if (result.ok) {
+        logApiResponse(
+          'AI 流式对话',
+          'POST',
+          url,
+          httpStatus || 200,
+          { content: result.content, chars: result.content.length },
+          Date.now() - startAt
+        )
+      } else {
+        logApiResponse(
+          'AI 流式对话',
+          'POST',
+          url,
+          httpStatus || 'error',
+          { error: result.error, partialChars: result.content.length },
+          Date.now() - startAt
+        )
+      }
       resolve(result)
     }
 
@@ -560,6 +590,13 @@ export function requestOpenAiChatStream(
       return ''
     }
 
+    logApiRequest('AI 流式对话', 'POST', url, {
+      apiKey,
+      model: modelName,
+      messages,
+      stream: true,
+      timeout: timeoutMs
+    })
     task = wx.request({
       url,
       method: 'POST',
