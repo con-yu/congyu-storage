@@ -35,27 +35,42 @@
       </view>
 
       <!-- AI 润色工具栏 -->
-      <view class="ai-toolbar">
-        <view
-          class="polish-btn"
-          :class="{ 'polish-btn-loading': polishLoading }"
-          hover-class="polish-btn-hover"
-          @click="onAiPolish"
-        >
-          <view class="polish-icon" :class="{ 'icon-spin': polishLoading }">
-            <wd-icon name="brush" size="28rpx" color="var(--wot-primary-6)" />
+      <view class="ai-area">
+        <view class="ai-toolbar">
+          <view
+            class="polish-btn"
+            :class="{ 'polish-btn-loading': polishLoading }"
+            hover-class="polish-btn-hover"
+            @click="onAiPolish()"
+          >
+            <view class="polish-icon" :class="{ 'icon-spin': polishLoading }">
+              <wd-icon name="brush" size="28rpx" color="var(--wot-primary-6)" />
+            </view>
+            <text class="polish-text">{{ polishLoading ? 'AI 润色中…' : `AI 润色 · ${selectedStyle.name}` }}</text>
           </view>
-          <text class="polish-text">{{ polishLoading ? 'AI 润色中…' : 'AI 润色' }}</text>
+
+          <view
+            v-if="undoStack.length && !polishLoading"
+            class="undo-btn"
+            hover-class="polish-btn-hover"
+            @click="undoPolish"
+          >
+            <wd-icon name="undo" size="26rpx" color="#6b7280" />
+            <text class="undo-text">撤销{{ undoStack.length > 1 ? `(${undoStack.length})` : '' }}</text>
+          </view>
         </view>
 
-        <view
-          v-if="undoBackup !== null && !polishLoading"
-          class="undo-btn"
-          hover-class="polish-btn-hover"
-          @click="undoPolish"
-        >
-          <wd-icon name="undo" size="26rpx" color="#6b7280" />
-          <text class="undo-text">撤销润色</text>
+        <view class="style-row">
+          <view
+            v-for="style in POLISH_STYLES"
+            :key="style.key"
+            class="style-chip"
+            :class="{ 'style-chip-active': style.key === selectedStyleKey }"
+            hover-class="style-chip-hover"
+            @click="onSelectStyle(style.key)"
+          >
+            {{ style.name }}
+          </view>
         </view>
       </view>
 
@@ -214,20 +229,88 @@ onUnload(() => {
 
 const paper = computed(() => getPaperColor(colorKey.value))
 
-// ---------------- AI 润色 ----------------
+// ---------------- AI 润色（多风格） ----------------
+
+interface PolishStyle {
+  key: string
+  name: string
+  instruction: string
+}
+
+const POLISH_STYLES: PolishStyle[] = [
+  {
+    key: 'natural',
+    name: '自然通顺',
+    instruction:
+      '做轻度润色：修正错别字、标点和语病，让表达通顺自然、精炼有温度，尽量保留作者原本的措辞习惯。'
+  },
+  {
+    key: 'concise',
+    name: '精炼短句',
+    instruction:
+      '做精简润色：删去冗余字词和重复表达，把啰嗦的句子改得简洁利落、有节奏感，字数只减不增，短而有力。'
+  },
+  {
+    key: 'literary',
+    name: '文艺有画面',
+    instruction:
+      '做文艺润色：在保留原意基础上加入恰到好处的意象和画面感，让文字更有诗意与美感，清新自然不矫情，不要堆砌华丽辞藻。'
+  },
+  {
+    key: 'humor',
+    name: '轻松幽默',
+    instruction:
+      '做幽默润色：用轻松俏皮、带一点脑洞趣味的方式改写，让人会心一笑，保持自然真诚不尬聊，不要生硬玩梗或过度夸张。'
+  },
+  {
+    key: 'formal',
+    name: '清晰正式',
+    instruction:
+      '做正式润色：用清晰、条理分明、专业得体的书面表达重新组织句子，适合备忘录或工作记录，语气沉稳简洁。'
+  }
+]
+
+const POLISH_STYLE_STORAGE_KEY = 'idea_lab_polish_style'
+const savedStyleKey = uni.getStorageSync(POLISH_STYLE_STORAGE_KEY)
+const selectedStyleKey = ref<string>(
+  typeof savedStyleKey === 'string' && POLISH_STYLES.some((item) => item.key === savedStyleKey)
+    ? savedStyleKey
+    : 'natural'
+)
+const selectedStyle = computed<PolishStyle>(() => {
+  return POLISH_STYLES.find((item) => item.key === selectedStyleKey.value) || POLISH_STYLES[0]
+})
 
 const polishLoading = ref(false)
-const undoBackup = ref<string | null>(null)
+const undoStack = ref<string[]>([])
+const MAX_UNDO_STEPS = 10
 let polishStream: StreamRequestHandle | null = null
 
-const onAiPolish = async () => {
+const onSelectStyle = (key: string) => {
   if (polishLoading.value) return
+  selectedStyleKey.value = key
+  uni.setStorageSync(POLISH_STYLE_STORAGE_KEY, key)
 
-  const source = content.value.trim()
-  if (!source) {
+  if (content.value.trim()) {
+    runPolish()
+  } else {
+    const target = POLISH_STYLES.find((item) => item.key === key)
+    toast.show({ msg: `已选「${target?.name || ''}」风格，写点正文后即可润色`, duration: 1800 })
+  }
+}
+
+const onAiPolish = () => {
+  if (!content.value.trim()) {
     toast.warning('先写点正文再让 AI 润色吧')
     return
   }
+  runPolish()
+}
+
+const runPolish = async () => {
+  if (polishLoading.value) return
+  const source = content.value.trim()
+  if (!source) return
 
   const defaultModel = loadAiModels()[0]
   if (!defaultModel) {
@@ -244,27 +327,26 @@ const onAiPolish = async () => {
     return
   }
 
-  // 备份原文，成功后供撤销、失败时自动还原
-  undoBackup.value = content.value
+  // 多步历史栈备份，可连续尝试多种风格后逐步还原
+  undoStack.value = [...undoStack.value.slice(-(MAX_UNDO_STEPS - 1)), content.value]
   polishLoading.value = true
   content.value = ''
 
+  const style = selectedStyle.value
   const contextHint = remark.value.trim()
     ? `（仅供你理解上下文、不要写进正文的背景备注：${remark.value.trim()}）`
     : ''
 
+  const systemPrompt =
+    `你是一个便签文字润色助手。${style.instruction}` +
+    '硬性要求：严格保留原意和事实细节，不添加原文没有的信息，不改动原有换行结构，' +
+    '不要添加标题、序号、引号、解释或任何前缀后缀，只输出润色后的便签正文本身。'
+
   const handle = requestOpenAiChatStream(
     defaultModel,
     [
-      {
-        role: 'system',
-        content:
-          '你是一个便签文字润色助手。请对用户写的便签正文做轻度润色：修正错别字、标点和语病，让表达更通顺自然、精炼有温度。必须严格保留原意、语气、人称和事实细节，不要扩写成小作文，不要改动原有换行结构，不要添加标题、序号、引号、解释或任何前缀后缀。只输出润色后的便签正文本身。'
-      },
-      {
-        role: 'user',
-        content: source + contextHint
-      }
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: source + contextHint }
     ],
     (fullText) => {
       content.value = fullText
@@ -277,16 +359,12 @@ const onAiPolish = async () => {
 
   if (result.ok && result.content.trim()) {
     content.value = result.content.trim()
-    toast.show({ msg: '润色完成，不满意可点撤销', duration: 1800 })
+    toast.show({ msg: `「${style.name}」润色完成，可换风格继续试`, duration: 1800 })
     return
   }
 
-  // 失败自动恢复原稿
-  if (undoBackup.value !== null) {
-    content.value = undoBackup.value
-    undoBackup.value = null
-  }
-
+  // 失败只回退本次压栈的快照，保留更早的撤销记录
+  content.value = undoStack.value.pop() ?? source
   if (result.error.includes('已取消')) return
   if (result.error.length > 42 || result.error.includes('合法域名')) {
     dialog.alert({
@@ -300,10 +378,14 @@ const onAiPolish = async () => {
 }
 
 const undoPolish = () => {
-  if (undoBackup.value !== null) {
-    content.value = undoBackup.value
-    undoBackup.value = null
-    toast.show({ msg: '已还原润色前的原文', duration: 1500 })
+  if (!undoStack.value.length || polishLoading.value) return
+  const snapshot = undoStack.value.pop()
+  if (snapshot !== undefined) {
+    content.value = snapshot
+    toast.show({
+      msg: undoStack.value.length ? '已撤销上一步，还能继续撤销' : '已还原最初的原稿',
+      duration: 1600
+    })
   }
 }
 
@@ -417,12 +499,43 @@ const confirmDelete = () => {
   transition: background-color 0.25s ease;
 }
 
+.ai-area {
+  margin-top: 22rpx;
+  padding: 0 4rpx;
+}
+
 .ai-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 22rpx;
-  padding: 0 4rpx;
+}
+
+.style-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+  margin-top: 20rpx;
+}
+
+.style-chip {
+  padding: 10rpx 22rpx;
+  font-size: 22rpx;
+  color: #6b7280;
+  background-color: #ffffff;
+  border: 2rpx solid #eceef2;
+  border-radius: 999rpx;
+  transition: all 0.2s ease;
+}
+
+.style-chip-active {
+  color: #ffffff;
+  font-weight: 600;
+  background-color: var(--wot-primary-6);
+  border-color: var(--wot-primary-6);
+}
+
+.style-chip-hover {
+  opacity: 0.8;
 }
 
 .polish-btn {
