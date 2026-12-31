@@ -12,7 +12,7 @@ export const liveUserId = ref<number | null>(null)
 type Listener = (msg: any) => void
 const listeners = new Set<Listener>()
 
-let socketTask: UniApp.SocketTask | null = null
+let socketTask: WechatMiniprogram.SocketTask | null = null
 let isOpen = false
 let isAuthed = false
 let shouldRun = false
@@ -116,8 +116,15 @@ function openSocket() {
   isAuthed = false
 
   logWs('状态', { status: 'connecting', url: LIVE_WS_URL })
-  // uni.connectSocket 在小程序运行时同步返回 SocketTask（类型定义误标为 Promise）
-  const task = uni.connectSocket({ url: LIVE_WS_URL }) as unknown as UniApp.SocketTask
+  // 使用原生 wx.connectSocket：同步返回真正的 SocketTask
+  //（uni.connectSocket 不传回调会被 uni-app 包装成 Promise，导致 task.onOpen is not a function）
+  let task: WechatMiniprogram.SocketTask
+  if (typeof wx !== 'undefined' && typeof wx.connectSocket === 'function') {
+    task = wx.connectSocket({ url: LIVE_WS_URL })
+  } else {
+    // 其他端兜底：显式传入 complete 回调阻止 uni 包装成 Promise
+    task = (uni.connectSocket as any)({ url: LIVE_WS_URL, complete: () => {} })
+  }
   socketTask = task
 
   task.onOpen(() => {
