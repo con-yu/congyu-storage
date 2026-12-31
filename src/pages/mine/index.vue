@@ -42,6 +42,15 @@
     <view class="menu-wrap">
       <wd-cell-group insert border>
         <wd-cell
+          title="AI 模型接入"
+          :value="aiModelCountText"
+          prefix-icon="mind-mapping"
+          icon-size="36rpx"
+          size="large"
+          is-link
+          @click="goAiModels"
+        />
+        <wd-cell
           title="关于储物间"
           prefix-icon="info-circle"
           icon-size="36rpx"
@@ -75,6 +84,8 @@ import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
 import { useTheme } from '../../composables/useTheme'
+import { loadAiModels } from '../../composables/useAiModels'
+import { computed, ref } from 'vue'
 
 const { themePresets, currentThemeKey, currentTheme, themeVars, setTheme, applyTabBar } = useTheme()
 useConfigProvider({ themeVars })
@@ -82,9 +93,17 @@ useConfigProvider({ themeVars })
 const dialog = useDialog()
 const toast = useToast()
 
+const aiModelCount = ref(loadAiModels().length)
+const aiModelCountText = computed(() => (aiModelCount.value ? `${aiModelCount.value} 个` : ''))
+
 onShow(() => {
   applyTabBar()
+  aiModelCount.value = loadAiModels().length
 })
+
+const goAiModels = () => {
+  uni.navigateTo({ url: '/pages/ai-model/index' })
+}
 
 const onSelectTheme = (key: string) => {
   setTheme(key)
