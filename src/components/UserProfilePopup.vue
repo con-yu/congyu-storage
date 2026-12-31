@@ -34,7 +34,13 @@
             <wd-icon name="camera" size="24rpx" color="#ffffff" />
           </view>
         </button>
-        <text class="avatar-tip">点击头像可选择微信头像或相册图片</text>
+        <text class="avatar-tip">点上方头像：真机选「使用微信头像」，电脑选图片文件</text>
+      </view>
+
+      <view class="wx-guide">
+        <text class="wx-guide-title">快捷使用微信头像昵称（真机生效）</text>
+        <text class="wx-guide-line">1. 点上方头像 → 面板里点「微信头像」一键选中</text>
+        <text class="wx-guide-line">2. 点昵称框 → 键盘上方点「微信昵称」一键填入</text>
       </view>
 
       <view class="field">
@@ -240,7 +246,29 @@ const onSave = async () => {
 .avatar-tip {
   margin-top: 16rpx;
   font-size: 22rpx;
-  color: #9ca3af;
+  color: #6b7280;
+}
+
+.wx-guide {
+  margin-top: 20rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 16rpx;
+  background-color: var(--wot-primary-1);
+  display: flex;
+  flex-direction: column;
+}
+
+.wx-guide-title {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: var(--wot-primary-6);
+  margin-bottom: 8rpx;
+}
+
+.wx-guide-line {
+  font-size: 22rpx;
+  color: #4b5563;
+  line-height: 1.65;
 }
 
 .field {
