@@ -108,7 +108,7 @@
             </view>
 
             <!-- 普通弹幕 -->
-            <view class="chat-row" :class="{ 'chat-revoked': m.revoked }">
+            <view v-else class="chat-row" :class="{ 'chat-revoked': m.revoked }">
               <image v-if="m.avatarUrl && !m.revoked" :src="m.avatarUrl" mode="aspectFill" class="chat-avatar" />
               <view
                 v-else
@@ -392,6 +392,8 @@ function onRoomMsg(msg: any) {
   if (msg.type === 'message') {
     const m = msg.msg as ChatMsg
     if (!m || String(m.roomId) !== roomId.value) return
+    // 主播本人进房不显示「主播来了」提示
+    if (m.kind === 'join' && roomInfo.value && m.userId === roomInfo.value.ownerId) return
     if (messages.value.some((item) => item.id === m.id)) return
     messages.value.push(m)
     if (messages.value.length > 300) {

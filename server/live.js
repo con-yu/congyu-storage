@@ -266,8 +266,12 @@ function initLive({ server, db, verifyToken, getUserProfile }) {
   }
 
   function fetchRoomMessages(roomId) {
+    const roomRow = stmt.roomById.get(roomId)
+    const ownerId = roomRow ? Number(roomRow.owner_id) : null
     const rows = stmt.lastMessages.all(roomId, HISTORY_LIMIT).reverse()
-    return rows.map(messageToJson)
+    return rows
+      .filter((row) => !(row.kind === 'join' && ownerId !== null && Number(row.user_id) === ownerId))
+      .map(messageToJson)
   }
 
   function roomStatePayload(roomId, userId) {
@@ -309,6 +313,11 @@ function initLive({ server, db, verifyToken, getUserProfile }) {
     for (const row of expiredRows) {
       stmt.deleteMessagesOfRoom.run(row.id)
     }
+    // 清理历史遗留的房主自进「来了」消息
+    db.prepare(
+      "DELETE FROM live_messages WHERE kind = 'join' AND user_id IS NOT NULL AND user_id IN (SELECT owner_id FROM live_rooms WHERE id = live_messages.room_id)"
+    ).run()
+
     const delRooms = stmt.deleteExpiredRooms.run(cutoff)
     const delMsgs = stmt.deleteOldMessages.run(cutoff)
     const removedRooms = Number(delRooms.changes || 0)
@@ -511,8 +520,8 @@ function initLive({ server, db, verifyToken, getUserProfile }) {
         const statePayload = roomStatePayload(roomId, client.userId)
         sendToClient(client, statePayload)
 
-        // silent=true 表示断线重连自动恢复，不重复刷「XXX来了」
-        if (!data.silent && prevRoomId !== roomId) {
+        // silent=true 表示断线重连自动恢复；房主本人进自己的房也不显示「主播来了」
+        if (!data.silent && prevRoomId !== roomId && Number(row.owner_id) !== client.userId) {
           insertAndBroadcastMessage(roomId, 'join', client.userId, '')
         }
 
