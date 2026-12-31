@@ -44,7 +44,6 @@
       <text class="empty-text">没有找到相关工具</text>
     </view>
 
-    <wd-toast />
   </view>
   </wd-config-provider>
 </template>
@@ -53,7 +52,6 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
-import { useToast } from '@wot-ui/ui/components/wd-toast'
 import { useTheme } from '../../composables/useTheme'
 
 const { themeVars, applyTabBar } = useTheme()
@@ -69,13 +67,12 @@ interface ToolItem {
   icon: string
   color: string
   bgColor: string
-  path?: string
+  path: string
 }
 
-const toast = useToast()
 const keyword = ref('')
 
-// 工具列表，补充 path 即自动支持点击跳转
+// 仅展示已上线、可直接跳转的工具，后续新工具完成后在此追加
 const tools: ToolItem[] = [
   {
     name: '奇思妙想实验台',
@@ -85,12 +82,6 @@ const tools: ToolItem[] = [
     bgColor: '#e6f7f5',
     path: '/pages/lab/index'
   },
-  { name: '单位换算', desc: '长度/重量/温度', icon: 'swap', color: '#d97706', bgColor: '#fff4e5' },
-  { name: '科学计算器', desc: '四则运算进阶', icon: 'number', color: '#2563eb', bgColor: '#e8f0ff' },
-  { name: '随机数', desc: '摇号/抽签/决定', icon: 'dice', color: '#16a34a', bgColor: '#e9f9ef' },
-  { name: '二维码工具', desc: '生成与识别', icon: 'qrcode', color: '#7c3aed', bgColor: '#f2edff' },
-  { name: '颜色转换', desc: 'HEX / RGB', icon: 'brush', color: '#e11d48', bgColor: '#ffedf2' },
-  { name: '倒计时', desc: '专注与提醒', icon: 'clock-circle', color: '#0891b2', bgColor: '#e6f8fb' },
   {
     name: '密码生成',
     desc: '随机/短语密码',
@@ -98,9 +89,7 @@ const tools: ToolItem[] = [
     color: '#ea580c',
     bgColor: '#fff0e8',
     path: '/pages/password/index'
-  },
-  { name: '日期计算', desc: '间隔天数推算', icon: 'calendar-line', color: '#4f46e5', bgColor: '#eef0ff' },
-  { name: '文本处理', desc: '去重/统计/转换', icon: 'edit', color: '#0d9488', bgColor: '#e7f8f5' }
+  }
 ]
 
 const filteredTools = computed(() => {
@@ -112,11 +101,7 @@ const filteredTools = computed(() => {
 })
 
 const onToolClick = (item: ToolItem) => {
-  if (item.path) {
-    uni.navigateTo({ url: item.path })
-    return
-  }
-  toast.show('功能开发中，敬请期待')
+  uni.navigateTo({ url: item.path })
 }
 </script>
 
