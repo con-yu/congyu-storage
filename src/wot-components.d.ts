@@ -10,5 +10,7 @@ declare module 'vue' {
     WdCellGroup: typeof import('@wot-ui/ui/components/wd-cell-group/wd-cell-group.vue')['default']
     WdCell: typeof import('@wot-ui/ui/components/wd-cell/wd-cell.vue')['default']
     WdDialog: typeof import('@wot-ui/ui/components/wd-dialog/wd-dialog.vue')['default']
+    WdButton: typeof import('@wot-ui/ui/components/wd-button/wd-button.vue')['default']
+    WdSwitch: typeof import('@wot-ui/ui/components/wd-switch/wd-switch.vue')['default']
   }
 }

@@ -75,8 +75,16 @@ interface ToolItem {
 const toast = useToast()
 const keyword = ref('')
 
-// 预置工具占位，后续按模块逐个补充 path 即可接入
+// 工具列表，补充 path 即自动支持点击跳转
 const tools: ToolItem[] = [
+  {
+    name: '奇思妙想实验台',
+    desc: '灵感便签实验板',
+    icon: 'bulb',
+    color: '#0d9488',
+    bgColor: '#e6f7f5',
+    path: '/pages/lab/index'
+  },
   { name: '单位换算', desc: '长度/重量/温度', icon: 'swap', color: '#d97706', bgColor: '#fff4e5' },
   { name: '科学计算器', desc: '四则运算进阶', icon: 'number', color: '#2563eb', bgColor: '#e8f0ff' },
   { name: '随机数', desc: '摇号/抽签/决定', icon: 'dice', color: '#16a34a', bgColor: '#e9f9ef' },

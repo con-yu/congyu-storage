@@ -1,0 +1,536 @@
+<template>
+  <wd-config-provider>
+    <view class="page">
+      <!-- 实时纸张预览编辑卡 -->
+      <view class="paper-card" :style="{ backgroundColor: paper.bg }">
+        <view v-if="pinned" class="pin"></view>
+        <view v-else class="tape"></view>
+
+        <textarea
+          v-model="content"
+          class="content-input"
+          auto-height
+          :maxlength="-1"
+          :style="{ color: paper.text }"
+          :placeholder-style="`color: ${paper.subText}`"
+          placeholder="此刻在想什么？写下你的奇思妙想…"
+        />
+
+        <view class="remark-box">
+          <view class="remark-label">
+            <wd-icon name="edit" size="22rpx" :color="paper.subText" />
+            <text class="remark-label-text" :style="{ color: paper.subText }">备注</text>
+          </view>
+          <textarea
+            v-model="remark"
+            class="remark-input"
+            auto-height
+            :maxlength="-1"
+            :style="{ color: paper.subText }"
+            :placeholder-style="`color: ${paper.subText}; opacity: 0.7`"
+            placeholder="补充一点备注、灵感来源或下一步想法…（选填）"
+          />
+        </view>
+      </view>
+
+      <!-- 纸色选择 -->
+      <view class="section-card">
+        <text class="section-title">便签纸色</text>
+        <view class="color-row">
+          <view
+            v-for="item in PAPER_COLORS"
+            :key="item.key"
+            class="color-ring"
+            :style="{ borderColor: colorKey === item.key ? 'var(--wot-primary-6)' : 'transparent' }"
+            @click="colorKey = item.key"
+          >
+            <view class="color-dot" :style="{ backgroundColor: item.bg }">
+              <wd-icon v-if="colorKey === item.key" name="check" size="28rpx" :color="item.text" />
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 标签选择 -->
+      <view class="section-card">
+        <text class="section-title">灵感分类</text>
+        <view class="tag-row">
+          <view
+            v-for="item in tagOptions"
+            :key="item.value"
+            class="tag-chip"
+            :class="{ 'tag-chip-active': tag === item.value }"
+            @click="tag = item.value"
+          >
+            {{ item.label }}
+          </view>
+        </view>
+      </view>
+
+      <!-- 图片九宫格 -->
+      <view class="section-card">
+        <view class="section-head">
+          <text class="section-title">相关图片</text>
+          <text class="section-count">{{ images.length }}/9</text>
+        </view>
+        <view class="img-grid">
+          <view v-for="(img, idx) in images" :key="idx" class="img-item-wrap">
+            <image class="img-item" :src="img" mode="aspectFill" @click="previewImage(idx)" />
+            <view class="img-remove" @click.stop="removeImage(idx)">
+              <wd-icon name="close" size="22rpx" color="#ffffff" />
+            </view>
+          </view>
+          <view v-if="images.length < 9" class="img-add" hover-class="img-add-hover" @click="chooseImages">
+            <wd-icon name="camera" size="48rpx" color="#9ca3af" />
+            <text class="img-add-text">添加图片</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 置顶开关 -->
+      <view class="section-card pin-row" @click="pinned = !pinned">
+        <view class="pin-left">
+          <wd-icon name="pushpin" size="34rpx" color="#e5484d" />
+          <text class="pin-label">钉在实验板顶部</text>
+        </view>
+        <wd-switch v-model="pinned" @click.stop />
+      </view>
+
+      <!-- 底部操作栏 -->
+      <view class="footer-bar">
+        <view v-if="editingId" class="delete-btn" hover-class="btn-hover" @click="confirmDelete">
+          <wd-icon name="delete" size="32rpx" color="#ef4444" />
+          <text class="delete-text">删除</text>
+        </view>
+        <view class="save-wrap">
+          <wd-button type="primary" size="large" block round @click="onSave">保存灵感</wd-button>
+        </view>
+      </view>
+
+      <wd-dialog />
+      <wd-toast />
+    </view>
+  </wd-config-provider>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
+import { useConfigProvider } from '@wot-ui/ui'
+import { useDialog } from '@wot-ui/ui/components/wd-dialog'
+import { useToast } from '@wot-ui/ui/components/wd-toast'
+import { useTheme } from '../../composables/useTheme'
+import {
+  NOTE_TAGS,
+  PAPER_COLORS,
+  addNote,
+  deleteNoteById,
+  getPaperColor,
+  loadNotes,
+  persistImage,
+  removeSavedImages,
+  updateNote,
+  type NoteDraft
+} from '../../composables/useIdeaNotes'
+
+const { themeVars } = useTheme()
+useConfigProvider({ themeVars })
+
+const toast = useToast()
+const dialog = useDialog()
+
+const MAX_IMAGES = 9
+
+const editingId = ref('')
+const content = ref('')
+const remark = ref('')
+const images = ref<string[]>([])
+const colorKey = ref('cream')
+const tag = ref('')
+const pinned = ref(false)
+
+// 原便签已有图片，用于保存时清理本次移除的图片文件
+let originalImages: string[] = []
+
+onLoad((query) => {
+  const id = typeof query?.id === 'string' ? query.id : ''
+  if (id) {
+    const found = loadNotes().find((item) => item.id === id)
+    if (found) {
+      editingId.value = found.id
+      content.value = found.content
+      remark.value = found.remark
+      images.value = [...found.images]
+      colorKey.value = found.colorKey
+      tag.value = found.tag
+      pinned.value = found.pinned
+      originalImages = [...found.images]
+      uni.setNavigationBarTitle({ title: '编辑灵感' })
+      return
+    }
+  }
+  // 新建便签默认随机一种纸色，更有惊喜感
+  const randomPaper = PAPER_COLORS[Math.floor(Math.random() * PAPER_COLORS.length)]
+  colorKey.value = randomPaper.key
+  uni.setNavigationBarTitle({ title: '记录奇思妙想' })
+})
+
+onUnload(() => {
+  toast.close()
+})
+
+const paper = computed(() => getPaperColor(colorKey.value))
+
+const tagOptions = [
+  { label: '无标签', value: '' },
+  ...NOTE_TAGS.map((item) => ({ label: item, value: item }))
+]
+
+const chooseImages = () => {
+  const remain = MAX_IMAGES - images.value.length
+  if (remain <= 0) {
+    toast.show('最多添加 9 张图片')
+    return
+  }
+  uni.chooseImage({
+    count: remain,
+    sizeType: ['compressed'],
+    sourceType: ['album', 'camera'],
+    success: (res) => {
+      const rawPaths = res.tempFilePaths
+      const allPaths = Array.isArray(rawPaths) ? rawPaths : rawPaths ? [rawPaths] : []
+      const tempPaths = allPaths.slice(0, remain)
+      if (!tempPaths.length) return
+      toast.loading('保存图片中…')
+      Promise.all(tempPaths.map(persistImage))
+        .then((savedPaths) => {
+          images.value = [...images.value, ...savedPaths].slice(0, MAX_IMAGES)
+        })
+        .finally(() => {
+          toast.close()
+        })
+    }
+  })
+}
+
+const previewImage = (index: number) => {
+  uni.previewImage({
+    urls: images.value,
+    current: index
+  })
+}
+
+const removeImage = (index: number) => {
+  images.value.splice(index, 1)
+}
+
+const onSave = () => {
+  if (!content.value.trim() && images.value.length === 0) {
+    toast.warning('写点正文或加张图片再保存吧')
+    return
+  }
+  const draft: NoteDraft = {
+    content: content.value,
+    remark: remark.value,
+    images: [...images.value],
+    colorKey: colorKey.value,
+    tag: tag.value,
+    pinned: pinned.value
+  }
+
+  if (editingId.value) {
+    updateNote(editingId.value, draft)
+  } else {
+    addNote(draft)
+  }
+
+  // 清理本次编辑中移除且未再引用的已保存图片
+  const removedFiles = originalImages.filter((path) => !images.value.includes(path))
+  if (removedFiles.length) {
+    removeSavedImages(removedFiles)
+  }
+
+  uni.navigateBack()
+}
+
+const confirmDelete = () => {
+  if (!editingId.value) return
+  dialog
+    .confirm({
+      title: '删除这张便签？',
+      msg: '便签和里面的图片都会被移除，不可恢复。',
+      confirmButtonText: '删除'
+    })
+    .then(() => {
+      deleteNoteById(editingId.value)
+      uni.navigateBack()
+    })
+    .catch(() => {})
+}
+</script>
+
+<style scoped>
+.page {
+  min-height: 100vh;
+  padding: 36rpx 24rpx 200rpx;
+  box-sizing: border-box;
+  background-color: #f6f8fa;
+  background-image: radial-gradient(#dde3ec 1.5rpx, transparent 1.5rpx);
+  background-size: 32rpx 32rpx;
+}
+
+.paper-card {
+  position: relative;
+  padding: 44rpx 32rpx 32rpx;
+  border-radius: 24rpx;
+  box-shadow: 0 10rpx 26rpx rgba(31, 41, 55, 0.07);
+  transition: background-color 0.25s ease;
+}
+
+.tape {
+  position: absolute;
+  top: -16rpx;
+  left: 50%;
+  width: 128rpx;
+  height: 34rpx;
+  margin-left: -64rpx;
+  background-color: rgba(255, 255, 255, 0.62);
+  border-left: 2rpx dashed rgba(255, 255, 255, 0.9);
+  border-right: 2rpx dashed rgba(255, 255, 255, 0.9);
+  transform: rotate(-4deg);
+  border-radius: 4rpx;
+}
+
+.pin {
+  position: absolute;
+  top: 14rpx;
+  left: 50%;
+  width: 30rpx;
+  height: 30rpx;
+  margin-left: -15rpx;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff8a7a, #e5484d 70%);
+  box-shadow: 2rpx 5rpx 8rpx rgba(0, 0, 0, 0.22);
+}
+
+.content-input {
+  width: 100%;
+  min-height: 120rpx;
+  font-size: 32rpx;
+  font-weight: 600;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+.remark-box {
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 2rpx dashed rgba(0, 0, 0, 0.12);
+}
+
+.remark-label {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+.remark-label-text {
+  margin-left: 8rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.remark-input {
+  width: 100%;
+  min-height: 64rpx;
+  font-size: 25rpx;
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+
+.section-card {
+  margin-top: 24rpx;
+  padding: 30rpx;
+  background-color: #ffffff;
+  border-radius: 24rpx;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.section-count {
+  font-size: 24rpx;
+  color: #9ca3af;
+}
+
+.color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 24rpx;
+}
+
+.color-ring {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 50%;
+  border: 3rpx solid transparent;
+  box-sizing: border-box;
+  transition: border-color 0.2s ease;
+}
+
+.color-dot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 62rpx;
+  height: 62rpx;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1rpx rgba(0, 0, 0, 0.05);
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.tag-chip {
+  padding: 10rpx 26rpx;
+  font-size: 24rpx;
+  color: #6b7280;
+  background-color: #f6f7f9;
+  border: 2rpx solid transparent;
+  border-radius: 999rpx;
+}
+
+.tag-chip-active {
+  color: var(--wot-primary-6);
+  font-weight: 600;
+  background-color: var(--wot-primary-1);
+  border-color: var(--wot-primary-5);
+}
+
+.img-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20rpx;
+  margin-top: 24rpx;
+}
+
+.img-item-wrap {
+  position: relative;
+  height: 200rpx;
+}
+
+.img-item {
+  width: 100%;
+  height: 100%;
+  border-radius: 16rpx;
+  background-color: #f3f4f6;
+}
+
+.img-remove {
+  position: absolute;
+  top: -12rpx;
+  right: -12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 50%;
+  background-color: rgba(31, 41, 55, 0.72);
+}
+
+.img-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 200rpx;
+  border: 2rpx dashed #d1d5db;
+  border-radius: 16rpx;
+  background-color: #fafbfc;
+}
+
+.img-add-hover {
+  background-color: #f3f4f6;
+}
+
+.img-add-text {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #9ca3af;
+}
+
+.pin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pin-left {
+  display: flex;
+  align-items: center;
+}
+
+.pin-label {
+  margin-left: 14rpx;
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #1f2937;
+}
+
+.footer-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  padding: 20rpx 28rpx calc(24rpx + env(safe-area-inset-bottom));
+  background-color: #ffffff;
+  box-shadow: 0 -4rpx 20rpx rgba(15, 23, 42, 0.05);
+}
+
+.delete-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 88rpx;
+  padding: 0 26rpx;
+  border-radius: 44rpx;
+  background-color: #fef2f2;
+}
+
+.btn-hover {
+  opacity: 0.75;
+}
+
+.delete-text {
+  margin-left: 8rpx;
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #ef4444;
+}
+
+.save-wrap {
+  flex: 1;
+}
+</style>
