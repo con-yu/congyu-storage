@@ -1,6 +1,7 @@
 import { cloudRequest, initCloud, uploadCloudImage } from '../utils/request'
 import { loadNotes, replaceNotesCache, type IdeaNote } from './useIdeaNotes'
 import { loadAiModels, replaceAiModelsCache, type AiModelItem } from './useAiModels'
+import { syncUserProfileFromCloud } from './useUserProfile'
 
 const MIGRATED_KEY = 'storage_cloud_migrated_v1'
 
@@ -90,6 +91,8 @@ async function doSync(): Promise<boolean> {
   const ok = await initCloud()
   if (!ok) return false
   try {
+    // 同步全局头像昵称（若云端未设昵称而本机设过则顺带同步上云）
+    await syncUserProfileFromCloud({ uploadLocalIfCloudDefault: true }).catch(() => {})
     await migrateLocalOnce()
     await refreshMirrors()
     return true

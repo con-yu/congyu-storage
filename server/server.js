@@ -97,6 +97,56 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ai_models_user ON ai_models(user_id, sort_order ASC);
 `)
 
+// users 表平滑增加昵称与头像字段（全局共享头像昵称，供 Chorus 直播等业务使用）
+const userColumns = db.prepare('PRAGMA table_info(users)').all().map((col) => col.name)
+if (!userColumns.includes('nickname')) {
+  db.exec("ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''")
+}
+if (!userColumns.includes('avatar_url')) {
+  db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''")
+}
+
+function getUserProfile(userId) {
+  const row = db.prepare('SELECT id, nickname, avatar_url, created_at FROM users WHERE id = ?').get(Number(userId))
+  if (!row) return null
+  const custom = Boolean(row.nickname && String(row.nickname).trim())
+  const id = Number(row.id)
+  const nickname = custom ? String(row.nickname).trim() : `旅人_${String(id % 10000).padStart(4, '0')}`
+  return {
+    id,
+    nickname,
+    avatarUrl: String(row.avatar_url || ''),
+    profileCustomized: custom,
+    createdAt: Number(row.created_at)
+  }
+}
+
+async function handleUpdateProfile(req, res, userId) {
+  const body = await readJsonBody(req)
+  if (!getUserProfile(userId)) throw httpError(404, '用户不存在')
+  const current = db.prepare('SELECT nickname, avatar_url FROM users WHERE id = ?').get(userId)
+  let nickname = current.nickname || ''
+  let avatarUrl = current.avatar_url || ''
+
+  if (body.nickname !== undefined) {
+    const cleaned = String(body.nickname).replace(/[\r\n\t\u0000-\u001f]+/g, '').trim()
+    const chars = Array.from(cleaned)
+    if (!chars.length) throw httpError(400, '昵称不能为空')
+    if (chars.length > 20) throw httpError(400, '昵称不能超过 20 个字')
+    nickname = cleaned
+  }
+
+  if (body.avatarUrl !== undefined) {
+    const url = String(body.avatarUrl).trim()
+    if (url.length > 500) throw httpError(400, '头像地址过长')
+    if (url && !/^https:\/\//i.test(url)) throw httpError(400, '头像地址必须是 HTTPS 地址')
+    avatarUrl = url
+  }
+
+  db.prepare('UPDATE users SET nickname = ?, avatar_url = ? WHERE id = ?').run(nickname, avatarUrl, userId)
+  sendJson(res, 200, { user: getUserProfile(userId) })
+}
+
 // ---------------- 工具函数 ----------------
 
 function nowMs() {
@@ -297,7 +347,7 @@ async function handleLogin(req, res) {
   ).run(openid, ts, ts)
   const user = db.prepare('SELECT id, openid, created_at FROM users WHERE openid = ?').get(openid)
   const token = signToken(Number(user.id), openid)
-  sendJson(res, 200, { token, user: { id: Number(user.id), createdAt: Number(user.created_at) } })
+  sendJson(res, 200, { token, user: getUserProfile(Number(user.id)) })
 }
 
 // ---------------- 便签 CRUD ----------------
@@ -595,7 +645,18 @@ async function route(req, res) {
 
   if (pathname === '/me' && method === 'GET') {
     const userId = requireUserId(req)
-    sendJson(res, 200, { user: { id: userId } })
+    sendJson(res, 200, { user: getUserProfile(userId) })
+    return
+  }
+
+  if (pathname === '/me/profile' && method === 'PUT') {
+    await handleUpdateProfile(req, res, requireUserId(req))
+    return
+  }
+
+  if (pathname === '/live/rooms' && method === 'GET') {
+    requireUserId(req)
+    sendJson(res, 200, { rooms: liveApi ? liveApi.listActiveRooms() : [] })
     return
   }
 
@@ -653,6 +714,14 @@ const server = http.createServer((req, res) => {
   })
 })
 
+// 挂载 Chorus 直播 WebSocket（/storage-api/ws），与主服务共用 users 表与 JWT
+let liveApi = null
+try {
+  liveApi = require('./live').initLive({ server, db, verifyToken, getUserProfile })
+} catch (err) {
+  console.error('[storage-api] failed to init live websocket:', err)
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`[storage-api] listening on http://${HOST}:${PORT} data=${DATA_DIR}`)
 })
@@ -664,4 +733,4 @@ process.on('uncaughtException', (err) => {
   console.error('[storage-api] uncaughtException:', err)
 })
 
-module.exports = { server, db, signToken, verifyToken, encryptSecret, decryptSecret }
+module.exports = { server, db, signToken, verifyToken, encryptSecret, decryptSecret, getUserProfile }

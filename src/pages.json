@@ -53,6 +53,24 @@
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black"
       }
+    },
+    {
+      "path": "pages/chorus/hall",
+      "style": {
+        "navigationBarTitleText": "Chorus 直播",
+        "navigationBarBackgroundColor": "#0c1424",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#0c1424"
+      }
+    },
+    {
+      "path": "pages/chorus/room",
+      "style": {
+        "navigationBarTitleText": "直播间",
+        "navigationBarBackgroundColor": "#0b1120",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#0b1120"
+      }
     }
   ],
   "globalStyle": {

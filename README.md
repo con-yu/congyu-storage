@@ -49,22 +49,29 @@ src/
 ├── pages.json                  # 页面路由、easycom 规则、原生 TabBar 配置
 ├── config.ts                   # 云端后端接口根地址（CLOUD_API_BASE）
 ├── utils/
-│   └── request.ts              # 微信静默登录、token 注入、401 自动重登重试、图片上传
+│   ├── request.ts              # 微信静默登录、token 注入、401 自动重登重试、图片上传
+│   ├── apiLog.ts               # 业务网络请求/响应控制台日志工具（敏感字段自动脱敏）
+│   └── liveSocket.ts           # Chorus 直播 WebSocket 单例客户端（鉴权、心跳、重连、订阅分发）
 ├── composables/
 │   ├── useTheme.ts             # 全局动态主题管理（预设色板、持久化、TabBar 换色）
 │   ├── useIdeaNotes.ts         # 实验台便签数据模型、云端/本地双模式 CRUD、图片存删与纸色/标签常量
 │   ├── usePasswordGen.ts       # 密码生成算法（拒绝采样随机数、规则约束、熵值评估、短语词库、剪贴板自动清理）
 │   ├── useAiModels.ts          # 全局 AI 模型配置（云端/本地双模式）、供应商预置及 OpenAI 兼容请求
-│   └── useCloudSync.ts         # 首次登录迁移本机旧数据到云端、刷新本地镜像缓存
+│   ├── useCloudSync.ts         # 首次登录迁移本机旧数据到云端、刷新本地镜像缓存、同步用户资料
+│   └── useUserProfile.ts       # 全局头像与昵称状态（共用后端 users 表、本地缓存、默认昵称头像）
 ├── components/
-│   └── AiModelPopup.vue        # 添加/编辑 AI 模型弹窗（浅色主题风格、可折叠 Base URL）
+│   ├── AiModelPopup.vue        # 添加/编辑 AI 模型弹窗（浅色主题风格、可折叠 Base URL）
+│   └── UserProfilePopup.vue    # 全局个人资料编辑弹窗（chooseAvatar 选头像 + nickname 昵称输入）
 ├── pages/
-│   ├── tools/index.vue         # Tab 1：工具列表
-│   ├── mine/index.vue          # Tab 2：我的（含主题外观面板、AI 模型接入入口）
+│   ├── tools/index.vue         # Tab 1：工具列表（已上线工具卡片）
+│   ├── mine/index.vue          # Tab 2：我的（个人资料头像昵称编辑、主题外观面板、AI 模型接入）
 │   ├── ai-model/
 │   │   └── index.vue           # AI 模型管理页（拖拽排序、首位默认、连通性测试）
 │   ├── password/
 │   │   └── index.vue           # 密码生成工具页（极客仪表盘风、多模式与丰富规则配置）
+│   ├── chorus/
+│   │   ├── hall.vue            # Chorus 直播大厅（成员头像墙、正在直播列表、开启/进入/关播）
+│   │   └── room.vue            # Chorus 直播间（共享公屏仅房主可改、飘屏弹幕、实时列表、观众面板）
 │   └── lab/
 │       ├── index.vue           # 奇思妙想实验台：灵感便签拼贴墙主页
 │       └── edit.vue            # 奇思妙想实验台：新建/编辑便签页
@@ -72,11 +79,13 @@ src/
 └── wot-components.d.ts         # 按需声明实际使用的 Wot UI 全局组件类型
 
 server/                         # 后端服务源码（部署到服务器 /opt/storage-backend）
-├── server.js                   # 零依赖 Node HTTP 服务（登录/便签/图片上传/AI 模型同步）
-├── backup.js                   # 每日备份脚本（SQLite 在线快照 + uploads，保留 14 天）
+├── server.js                   # Node HTTP 服务（登录/个人资料/便签/图片上传/AI 模型同步 + 挂载直播模块）
+├── live.js                     # Chorus 直播模块（ws WebSocket、大厅/多房间广播、房主权限、72h 定时清理）
+├── package.json                # 后端依赖声明（ws，本地打包上传 node_modules/ws 到服务器）
+├── backup.js                   # 每日备份脚本（整个 storage.db 含直播表在线快照 + uploads，保留 14 天）
 ├── .env.example                # 环境变量示例（真实 .env 只在服务器保存）
 └── deploy/
-    ├── nginx.conf              # Nginx /storage-api/ 反代与 uploads 静态服务配置
+    ├── nginx.conf              # Nginx /storage-api/ 反代、ws Upgrade 精确匹配与 uploads 静态服务配置
     ├── storage-api.service     # systemd 服务定义
     └── storage-api-backup.cron # 每日 04:15 备份定时任务
 ```
@@ -117,17 +126,32 @@ server/                         # 后端服务源码（部署到服务器 /opt/s
 | --- | --- |
 | `GET /health` | 健康检查（无需登录） |
 | `POST /auth/login` | 微信 `code` 换 `openid`，返回 30 天有效 JWT |
-| `GET /me` | 校验登录态 |
+| `GET /me` | 获取当前用户资料（含 `id / nickname / avatarUrl / profileCustomized`，未设昵称返回默认 `旅人_XXXX`） |
+| `PUT /me/profile` | 更新全局头像昵称（昵称 1~20 字；头像需 HTTPS URL；写入共用 `users.nickname / avatar_url` 列） |
 | `GET /notes` · `POST /notes` | 当前用户便签列表 / 新建（支持同 id 幂等更新，便于迁移） |
 | `PUT /notes/:id` · `DELETE /notes/:id` | 更新 / 删除（校验归属，自动清理被移除的图片文件） |
 | `POST /upload` | 原始二进制上传图片（jpg/png/gif/webp，≤10MB，返回 HTTPS 地址） |
 | `GET /ai-models` · `PUT /ai-models` | 读取 / 整表保存有序 AI 模型配置（API Key 以 AES-256-GCM 密文落库） |
+| `GET /live/rooms` | 查询当前正在直播的房间列表（需 token） |
+
+### Chorus 直播 WebSocket（`wss://www.conyu.top/storage-api/ws`）
+
+- 连接后首包必须发送 `{ "type": "auth", "token": "<JWT>", "device": "mobile|desktop" }`（token 不放 URL 参数防止写入 Nginx 访问日志），鉴权成功后服务端回 `ready`（含大厅成员列表与正在直播房间列表），并在失效 token 时关闭连接（code 4001）。
+- 客户端 → 服务端消息：`ping`（应用层心跳，服务端回 `pong`；超 75s 无心跳服务端断开）、`open_room { title, reqId }`、`join_room { roomId, silent }`、`leave_room`、`chat { text }`（≤60 字、0.8s 限流）、`edit-screen { content }`（仅房主）、`room-settings { title }`（仅房主）、`revoke { id }`（本人弹幕或房主删他人）、`clear-room`（仅房主）、`close_room`（仅房主）。
+- 服务端 → 客户端消息：`ready`、`hall-members`（大厅成员头像墙列表）、`rooms-list`（正在直播房间列表）、`room-opened`（仅发给开播请求者并带 `reqId`）、`room-state`（进房快照：最近 50 条消息 + 房间信息 + 在线人数）、`message`（含 `chat` 弹幕 / `join`「XXX来了」/ `system` 系统消息）、`room-users`、`screen`、`room-info`、`revoke`、`room-cleared`、`room-closed`、`error`。
+- 数据与清理：新增 `live_rooms`、`live_messages` 两张表与 `users` 同库；历史弹幕关联 `users` 实时取最新昵称头像；定时任务**每 10 分钟（及进程启动时）**删除创建超过 **72 小时**的消息，并删除 `status='closed'` 且最后活跃超过 **72 小时**的房间及剩余消息；大厅只展示 `status='live'` 的房间。
+- 注意当前 `conyu.top` 未备案：开发阶段微信开发者工具勾「不校验合法域名」或真机开启「调试模式」即可连 `wss://`；未来正式版需配置 `socket 合法域名`（wss 域名）。
 
 ### 后端更新部署
 
 ```bash
-# 上传后端代码（含改动后的 server.js / backup.js / deploy 配置）
-bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" server.js backup.js .env.example deploy/nginx.conf deploy/storage-api.service deploy/storage-api-backup.cron
+# 上传后端代码（server.js / live.js / package.json / deploy 配置）
+bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" server.js live.js backup.js package.json package-lock.json .env.example deploy/nginx.conf deploy/storage-api.service deploy/storage-api-backup.cron
+# 若新增了依赖（如 ws），在本地 server/ 下 npm install 后打包 node_modules 上传解压（upload.sh 默认排除 node_modules）
+COPYFILE_DISABLE=1 tar czf server/ws-deps.tar.gz -C server node_modules
+bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" ws-deps.tar.gz
+bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "cd /opt/storage-backend && tar xzf ws-deps.tar.gz && rm -f ws-deps.tar.gz"
+# 本地删除临时压缩包：rm -f server/ws-deps.tar.gz
 # 重启服务并验证
 bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "systemctl restart storage-api && curl -s http://127.0.0.1/storage-api/health"
 ```
@@ -149,6 +173,8 @@ bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "systemctl restart stor
 | 2026-12-31 | 接入自建后端：微信登录 + 云端数据同步 | 在服务器 `118.178.224.228` 部署零依赖 Node 24 后端 `/opt/storage-backend`（systemd `storage-api`，监听 `127.0.0.1:5062`，Node 内置 `node:sqlite` 存 `data/storage.db`），通过现有 Cloudflare 隧道 + Nginx 暴露 `https://www.conyu.top/storage-api`（`/storage-api/uploads/` 静态服务随机文件名图片，Nginx 配置见 `server/deploy/nginx.conf`）；实现微信静默登录（`POST /auth/login` 用 `code2session` 换 openid 并签发 30 天 HS256 JWT）、便签 CRUD（按 user_id 隔离、同 id 幂等更新、删除/移除图片时自动清理服务器文件）、图片上传（原始二进制、魔数校验 jpg/png/gif/webp、10MB 限制）、AI 模型配置云同步（整表有序 PUT/GET，API Key 用 AES-256-GCM 密文落库不回显明文日志），并配置每日 04:15 SQLite 快照 + uploads 打包备份任务（`server/backup.js`，保留 14 天）；前端新增 `src/config.ts`、`src/utils/request.ts`（静默登录、token 注入、401 自动重登重试、`uni.uploadFile` 图片上传）与 `src/composables/useCloudSync.ts`（首次登录按 id 去重自动迁移本机旧便签及本地图片、旧 AI 模型配置到云端，并刷新本地镜像缓存）；`useIdeaNotes.ts` / `useAiModels.ts` 改为云端优先 + 本地镜像/本地降级双模式，实验台主页/编辑页、AI 模型页与「我的」页接入异步调用和失败提示；后端未配置 AppSecret 或未配合法域名/不可达时自动退回纯本地模式。 |
 | 2026-12-31 | 云端同步现状说明（未备案域名本地测试） | 确认域名 `conyu.top` 暂未 ICP 备案，当前开发阶段在微信开发者工具勾选「不校验合法域名」进行本地测试，实测登录（users 1）、便签（notes 1）、AI 模型（ai_models 1）云端同步正常落库；README「后端服务与云端同步」补充域名备案现状、开发测试方式及正式发布前换域名/备案/云开发三种解决路径与旧图片 URL 兼容注意事项。 |
 | 2026-12-31 | 调试日志：业务网络请求与响应打印 | 新增 `src/utils/apiLog.ts` 统一日志工具与 `src/config.ts` 的 `API_LOG_ENABLED` 开关（默认开启，正式发布前可改为 `false` 关闭）；为云端接口 `cloudRequest`、微信静默登录、图片上传 `uploadCloudImage`、AI 连通性测试、AI 普通对话与流式对话（`requestOpenAiChatStream` 记录最终内容/错误摘要与耗时）的每次请求输出 `[API 请求]`（场景/方法/URL/请求体）、`[API 响应]`（状态码/耗时/响应体）、`[API 失败]` 三态控制台日志；`token`/`apiKey`/`secret`/`password` 等敏感字段自动脱敏后再打印，流式请求按最终结果汇总输出避免逐 token 刷屏。 |
+| 2026-12-31 | 全局头像与昵称（共用后端 users 表） | 后端 `users` 表平滑迁移新增 `nickname`、`avatar_url` 两列（`PRAGMA table_info` 检测后 `ALTER TABLE`），新增全局 `getUserProfile`（未设置时默认昵称 `旅人_XXXX`、首字彩色头像）、`PUT /me/profile` 资料更新接口（昵称去控制符 1~20 字、头像强制 HTTPS 校验），`/auth/login` 与 `GET /me` 返回完整资料对象；前端新增 `src/composables/useUserProfile.ts` 全局资料 store（本地缓存 + 云端同步、本地自定义昵称在云端未设昵称时自动上云）与通用编辑弹窗 `src/components/UserProfilePopup.vue`（使用微信官方「头像昵称填写能力」：`button open-type="chooseAvatar"` 选头像上传 + `input type="nickname"` 唤起微信昵称输入）；「我的」页个人卡升级为真实头像昵称展示并可点击编辑，首次云端登录未自定义昵称时弹一次可跳过引导（通过全局事件 `open-profile-editor` 打开资料弹窗）。 |
+| 2026-12-31 | Chorus 直播上线（迁移 chorus 为大厅 + 多直播间实例） | 基于 `con-yu/chorus` 最新版迁移并重构产品架构：不再共用一个直播间，改为**大厅 + 每个用户最多同时开 1 间独立直播间**（工具列表新增第 3 张卡片「Chorus 直播」图标 `mic` 紫色系，路由 `pages/chorus/hall` 与 `pages/chorus/room`）；后端 `server/live.js` 使用 `ws` 库（本地打包依赖上传至 `/opt/storage-backend/node_modules`）集成进 `storage-api` 同一进程与 `users` 表，Nginx 新增精确匹配 `location = /storage-api/ws` Upgrade 长连接反代，对外地址 `wss://www.conyu.top/storage-api/ws`（首包发 JWT 鉴权，token 不入 URL 防写日志）；新增 `live_rooms` / `live_messages` 表；大厅页为深色风格含连接状态、我的身份卡（可直接改头像昵称）、大厅成员实时头像墙（显示空闲/观看中并可点击进 TA 所在房间）、正在直播房间卡片列表与底部开播/进入/关播按钮及房名输入弹窗；直播间为深色沉浸风含主播头像昵称与 LIVE 标签、在线人数观众面板（显示头像/昵称/主播标/设备端/最近发言时间，沿用 chorus 理念但改用 `user_id` 去重）、共享主题公屏（**仅房主可编辑、观众只读**，房主可改房名/清空本房弹幕/结束直播，取消原 chorus 日期密码管理员）、**4 轨道横向飘屏弹幕**（仅实时新发聊天内容以彩色昵称+白字胶囊横向飞过舞台，按文本长度计算时长并用 `translateX(calc(-100% - 100vw))` 保证完整飞出左边界）以及下方自动滚动弹幕列表（`XXX 来了` 琥珀色胶囊高亮插入列表、长按可撤回本人弹幕/房主删除他人弹幕、保留最近 50 条历史）；WS 客户端 `src/utils/liveSocket.ts` 采用单连接贯穿大厅与房间、25s 应用层心跳（75s 超时剔除）、指数退避重连、重连 `silent` 恢复房间不重复刷「来了」、订阅引用计数自动管理连接生命周期；3 天清理规则落地为每 10 分钟（及启动时）删除超 72h 消息并删除关播且最后活跃超 72h 的房间，大厅只展示直播中房间；已完成本地全量 WS/REST 测试与公网 `wss://` 冒烟测试。 |
 | 2026-12-31 | AI 润色支持多风格选择 | 便签编辑页 AI 润色新增 5 种预设风格：自然通顺（默认）、精炼短句、文艺有画面、轻松幽默、清晰正式，每种风格有独立的专属润色提示词（均约束保留原意事实、不加标题序号引号解释）；主按钮文案实时显示当前风格（如「AI 润色 · 文艺有画面」），点击直接按当前风格流式润色；下方一排风格胶囊支持点击即切换风格并立即开始润色（正文为空时仅切换不报错）；所选风格持久化到本地记忆；撤销由单次备份升级为多步历史栈（`undoStack`，上限 10 步），连续尝试多种风格可一步步撤销回原稿，撤销按钮显示剩余可撤销步数；某次润色失败只回退本次快照恢复原内容。 |
 | 2026-12-31 | 便签书写新增「AI 润色」 | 便签独立编辑页 `src/pages/lab/edit.vue` 纸张卡下方新增「AI 润色」按钮，调用全局默认模型（`requestOpenAiChatStream`）流式将润色结果直接写回正文输入框；润色规则约束为修正错别字/语病、精炼自然、严格保留原意与语气，不扩写、不加标题序号引号解释，有备注时把备注作为背景上下文供模型理解但不写入正文；润色期间正文框暂时禁用防光标冲突、按钮显示旋转图标与「AI 润色中…」，正文为空或未配置模型时分别给出提示与跳转「AI 模型接入」引导；润色前自动备份原文，完成后显示「撤销润色」按钮一键还原，请求失败自动恢复原稿并提示原因；离开页面自动中止润色流，润色未完成时点击保存会被拦截提示。 |
 | 2026-12-31 | 灵感火花升级为流式输出（SSE） | `useAiModels.ts` 新增 `requestOpenAiChatStream`：微信小程序端通过 `wx.request` 开启 `enableChunked: true` 配合 `RequestTask.onChunkReceived` 接收 SSE 分块流（基础库 ≥2.20.2），非小程序端自动回退非流式请求；实现纯 JS 增量 UTF-8 解码器防止跨 chunk 汉字截断乱码（不依赖 TextDecoder），维护 SSE 行缓冲区仅处理完整 `data:` 行、忽略 `[DONE]` 与心跳注释，只读取 `delta.content`（过滤推理模型的 `reasoning_content` 思考过程），同 chunk 内多个 token 合并回调减少 `setData`；实验台卡片逐字流式展示脑洞并带闪烁光标「▍」，首个内容 token 到达前显示「AI 正在构思脑洞…」等待态；流式文本更新不再重挂 DOM 节点（改按请求会话 key 触发一次翻牌动画）；若中途断网但已有部分内容则保留部分脑洞并提示，离开页面 `onUnload` 自动 `abort()` 中止请求。 |

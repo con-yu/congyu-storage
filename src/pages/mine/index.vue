@@ -1,14 +1,16 @@
 <template>
   <wd-config-provider>
   <view class="page">
-    <view class="profile-card">
+    <view class="profile-card" hover-class="profile-card-hover" @click="openProfileEditor">
       <view class="avatar">
-        <text class="avatar-text">储</text>
+        <image v-if="profile.avatarUrl" :src="profile.avatarUrl" mode="aspectFill" class="avatar-img" />
+        <text v-else class="avatar-text">{{ avatarInitial }}</text>
       </view>
       <view class="profile-info">
-        <text class="nickname">储物间主人</text>
-        <text class="slogan">把常用的小工具，都收进储物间</text>
+        <text class="nickname">{{ displayNickname }}</text>
+        <text class="slogan">点头像或此处可修改头像与昵称</text>
       </view>
+      <view class="edit-pill">编辑</view>
     </view>
 
     <view class="theme-card">
@@ -76,6 +78,7 @@
       <text>储物间 · 实用工具合集</text>
     </view>
 
+    <user-profile-popup v-model="profileEditorVisible" />
     <wd-dialog />
     <wd-toast />
   </view>
@@ -83,13 +86,20 @@
 </template>
 
 <script setup lang="ts">
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
+import UserProfilePopup from '../../components/UserProfilePopup.vue'
 import { useTheme } from '../../composables/useTheme'
 import { loadAiModels } from '../../composables/useAiModels'
 import { syncCloudData } from '../../composables/useCloudSync'
+import {
+  avatarInitial,
+  displayNickname,
+  getUserProfileState,
+  maybeShowProfileGuide
+} from '../../composables/useUserProfile'
 import { computed, ref } from 'vue'
 
 const { themePresets, currentThemeKey, currentTheme, themeVars, setTheme, applyTabBar } = useTheme()
@@ -97,16 +107,33 @@ useConfigProvider({ themeVars })
 
 const dialog = useDialog()
 const toast = useToast()
+const profile = getUserProfileState()
+const profileEditorVisible = ref(false)
 
 const aiModels = ref(loadAiModels())
 const aiModelValueText = computed(() => aiModels.value[0]?.modelName || '未配置')
+
+const openProfileEditor = () => {
+  profileEditorVisible.value = true
+}
+
+onLoad(() => {
+  uni.$on('open-profile-editor', openProfileEditor)
+})
+
+onUnload(() => {
+  uni.$off('open-profile-editor', openProfileEditor)
+})
 
 onShow(() => {
   applyTabBar()
   aiModels.value = loadAiModels()
   syncCloudData()
     .then((ok) => {
-      if (ok) aiModels.value = loadAiModels()
+      if (ok) {
+        aiModels.value = loadAiModels()
+        maybeShowProfileGuide()
+      }
     })
     .catch(() => {})
 })
@@ -142,6 +169,26 @@ const showAbout = () => {
   padding: 48rpx 36rpx;
   background: linear-gradient(135deg, #ffffff 0%, var(--wot-primary-1) 100%);
   border-radius: 24rpx;
+}
+
+.profile-card-hover {
+  opacity: 0.92;
+}
+
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.edit-pill {
+  margin-left: auto;
+  padding: 8rpx 22rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: var(--wot-primary-6);
+  background-color: rgba(255, 255, 255, 0.8);
+  border-radius: 999rpx;
 }
 
 .avatar {
