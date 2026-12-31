@@ -43,10 +43,12 @@
       <wd-cell-group insert border>
         <wd-cell
           title="AI 模型接入"
-          :value="aiModelCountText"
+          :value="aiModelValueText"
           prefix-icon="mind-mapping"
           icon-size="36rpx"
           size="large"
+          center
+          ellipsis
           is-link
           @click="goAiModels"
         />
@@ -55,6 +57,7 @@
           prefix-icon="info-circle"
           icon-size="36rpx"
           size="large"
+          center
           is-link
           @click="showAbout"
         />
@@ -64,6 +67,7 @@
           prefix-icon="tag"
           icon-size="36rpx"
           size="large"
+          center
         />
       </wd-cell-group>
     </view>
@@ -93,12 +97,12 @@ useConfigProvider({ themeVars })
 const dialog = useDialog()
 const toast = useToast()
 
-const aiModelCount = ref(loadAiModels().length)
-const aiModelCountText = computed(() => (aiModelCount.value ? `${aiModelCount.value} 个` : ''))
+const aiModels = ref(loadAiModels())
+const aiModelValueText = computed(() => aiModels.value[0]?.modelName || '未配置')
 
 onShow(() => {
   applyTabBar()
-  aiModelCount.value = loadAiModels().length
+  aiModels.value = loadAiModels()
 })
 
 const goAiModels = () => {
@@ -243,6 +247,22 @@ const showAbout = () => {
 
 .menu-wrap {
   margin-top: 28rpx;
+}
+
+/* 修复左侧图标与标题垂直对齐 */
+.menu-wrap :deep(.wd-cell__left) {
+  align-items: center;
+}
+
+.menu-wrap :deep(.wd-cell__prefix) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.menu-wrap :deep(.wd-cell__title) {
+  line-height: 1.4;
 }
 
 .footer {
