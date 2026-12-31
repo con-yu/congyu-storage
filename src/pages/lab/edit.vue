@@ -9,11 +9,12 @@
         <textarea
           v-model="content"
           class="content-input"
+          :disabled="polishLoading"
           auto-height
           :maxlength="-1"
           :style="{ color: paper.text }"
           :placeholder-style="`color: ${paper.subText}`"
-          placeholder="此刻在想什么？写下你的奇思妙想…"
+          :placeholder="polishLoading && !content ? 'AI 正在帮你润色文字…' : '此刻在想什么？写下你的奇思妙想…'"
         />
 
         <view class="remark-box">
@@ -30,6 +31,31 @@
             :placeholder-style="`color: ${paper.subText}; opacity: 0.7`"
             placeholder="补充一点备注、灵感来源或下一步想法…（选填）"
           />
+        </view>
+      </view>
+
+      <!-- AI 润色工具栏 -->
+      <view class="ai-toolbar">
+        <view
+          class="polish-btn"
+          :class="{ 'polish-btn-loading': polishLoading }"
+          hover-class="polish-btn-hover"
+          @click="onAiPolish"
+        >
+          <view class="polish-icon" :class="{ 'icon-spin': polishLoading }">
+            <wd-icon name="brush" size="28rpx" color="var(--wot-primary-6)" />
+          </view>
+          <text class="polish-text">{{ polishLoading ? 'AI 润色中…' : 'AI 润色' }}</text>
+        </view>
+
+        <view
+          v-if="undoBackup !== null && !polishLoading"
+          class="undo-btn"
+          hover-class="polish-btn-hover"
+          @click="undoPolish"
+        >
+          <wd-icon name="undo" size="26rpx" color="#6b7280" />
+          <text class="undo-text">撤销润色</text>
         </view>
       </view>
 
@@ -132,6 +158,11 @@ import {
   updateNote,
   type NoteDraft
 } from '../../composables/useIdeaNotes'
+import {
+  loadAiModels,
+  requestOpenAiChatStream,
+  type StreamRequestHandle
+} from '../../composables/useAiModels'
 
 const { themeVars } = useTheme()
 useConfigProvider({ themeVars })
@@ -176,10 +207,105 @@ onLoad((query) => {
 })
 
 onUnload(() => {
+  polishStream?.abort()
+  polishStream = null
   toast.close()
 })
 
 const paper = computed(() => getPaperColor(colorKey.value))
+
+// ---------------- AI 润色 ----------------
+
+const polishLoading = ref(false)
+const undoBackup = ref<string | null>(null)
+let polishStream: StreamRequestHandle | null = null
+
+const onAiPolish = async () => {
+  if (polishLoading.value) return
+
+  const source = content.value.trim()
+  if (!source) {
+    toast.warning('先写点正文再让 AI 润色吧')
+    return
+  }
+
+  const defaultModel = loadAiModels()[0]
+  if (!defaultModel) {
+    dialog
+      .confirm({
+        title: '需要先配置 AI 模型',
+        msg: '「AI 润色」使用你在「AI 模型接入」中配置的默认模型（列表第一位）。是否前往配置？',
+        confirmButtonText: '去配置'
+      })
+      .then(() => {
+        uni.navigateTo({ url: '/pages/ai-model/index' })
+      })
+      .catch(() => {})
+    return
+  }
+
+  // 备份原文，成功后供撤销、失败时自动还原
+  undoBackup.value = content.value
+  polishLoading.value = true
+  content.value = ''
+
+  const contextHint = remark.value.trim()
+    ? `（仅供你理解上下文、不要写进正文的背景备注：${remark.value.trim()}）`
+    : ''
+
+  const handle = requestOpenAiChatStream(
+    defaultModel,
+    [
+      {
+        role: 'system',
+        content:
+          '你是一个便签文字润色助手。请对用户写的便签正文做轻度润色：修正错别字、标点和语病，让表达更通顺自然、精炼有温度。必须严格保留原意、语气、人称和事实细节，不要扩写成小作文，不要改动原有换行结构，不要添加标题、序号、引号、解释或任何前缀后缀。只输出润色后的便签正文本身。'
+      },
+      {
+        role: 'user',
+        content: source + contextHint
+      }
+    ],
+    (fullText) => {
+      content.value = fullText
+    }
+  )
+  polishStream = handle
+  const result = await handle.promise
+  if (polishStream === handle) polishStream = null
+  polishLoading.value = false
+
+  if (result.ok && result.content.trim()) {
+    content.value = result.content.trim()
+    toast.show({ msg: '润色完成，不满意可点撤销', duration: 1800 })
+    return
+  }
+
+  // 失败自动恢复原稿
+  if (undoBackup.value !== null) {
+    content.value = undoBackup.value
+    undoBackup.value = null
+  }
+
+  if (result.error.includes('已取消')) return
+  if (result.error.length > 42 || result.error.includes('合法域名')) {
+    dialog.alert({
+      title: 'AI 润色失败',
+      msg: result.error,
+      confirmButtonText: '知道了'
+    })
+  } else {
+    toast.show({ msg: result.error, duration: 3000, position: 'middle' })
+  }
+}
+
+const undoPolish = () => {
+  if (undoBackup.value !== null) {
+    content.value = undoBackup.value
+    undoBackup.value = null
+    toast.show({ msg: '已还原润色前的原文', duration: 1500 })
+  }
+}
 
 const tagOptions = [
   { label: '无标签', value: '' },
@@ -225,6 +351,10 @@ const removeImage = (index: number) => {
 }
 
 const onSave = () => {
+  if (polishLoading.value) {
+    toast.show('正在润色中，请稍候再保存')
+    return
+  }
   if (!content.value.trim() && images.value.length === 0) {
     toast.warning('写点正文或加张图片再保存吧')
     return
@@ -285,6 +415,70 @@ const confirmDelete = () => {
   border-radius: 24rpx;
   box-shadow: 0 10rpx 26rpx rgba(31, 41, 55, 0.07);
   transition: background-color 0.25s ease;
+}
+
+.ai-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 22rpx;
+  padding: 0 4rpx;
+}
+
+.polish-btn {
+  display: flex;
+  align-items: center;
+  padding: 12rpx 26rpx;
+  border-radius: 999rpx;
+  background-color: #ffffff;
+  border: 2rpx solid var(--wot-primary-3);
+  box-shadow: 0 4rpx 12rpx rgba(15, 23, 42, 0.04);
+}
+
+.polish-btn-loading {
+  opacity: 0.75;
+}
+
+.polish-btn-hover {
+  background-color: var(--wot-primary-1);
+}
+
+.polish-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.polish-icon.icon-spin {
+  animation: polishSpin 1.1s linear infinite;
+}
+
+@keyframes polishSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.polish-text {
+  margin-left: 10rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: var(--wot-primary-6);
+}
+
+.undo-btn {
+  display: flex;
+  align-items: center;
+  padding: 12rpx 22rpx;
+  border-radius: 999rpx;
+  background-color: #ffffff;
+  box-shadow: 0 4rpx 12rpx rgba(15, 23, 42, 0.03);
+}
+
+.undo-text {
+  margin-left: 8rpx;
+  font-size: 23rpx;
+  color: #6b7280;
 }
 
 .tape {
