@@ -1,0 +1,73 @@
+# 从羽的储物间
+
+一个收集实用小工具的微信小程序（工具箱合集），把常用的小工具都收进「储物间」。
+
+## 基础信息
+
+- **应用名称**：从羽的储物间
+- **微信小程序 AppID**：`wxa9a96ef4cda988b9`
+- **仓库地址**：https://github.com/con-yu/congyu-storage
+- **当前支持平台**：微信小程序（`mp-weixin`）
+
+## 技术栈
+
+- **uni-app**：`3.0.0-5030920261208003`（官方正式稳定版，Vue 3 + `<script setup>` + TypeScript）
+- **构建工具**：Vite `5.2.8`
+- **组件库**：Wot UI（`@wot-ui/ui` `^2.6.0`，通过 `easycom` 按需引入）
+- **样式**：原生 CSS + CSS 变量主题方案，Sass（供 Wot UI 编译）
+
+## 快速开始
+
+```bash
+# 1. 安装依赖（使用 --legacy-peer-deps 避免 uni-app 相关 peer 依赖冲突）
+npm install --legacy-peer-deps
+
+# 2. 开发模式编译（监听源码变化）
+npm run dev:mp-weixin
+# 编译产物目录：dist/dev/mp-weixin
+
+# 3. 生产构建
+npm run build:mp-weixin
+# 编译产物目录：dist/build/mp-weixin
+
+# 4. TypeScript 类型检查
+npm run type-check
+```
+
+**微信开发者工具预览**：
+1. 先运行 `npm run dev:mp-weixin`。
+2. 打开微信开发者工具 →「导入项目」，目录选择 `dist/dev/mp-weixin`（生产预览则选 `dist/build/mp-weixin`），AppID 已内置在产物 `project.config.json` 中，会自动带入。
+
+## 目录结构
+
+```text
+src/
+├── App.vue                     # 应用入口（全局启动逻辑、全局样式）
+├── manifest.json               # uni-app 应用配置（名称、微信 AppID 等）
+├── pages.json                  # 页面路由、easycom 规则、原生 TabBar 配置
+├── composables/
+│   └── useTheme.ts             # 全局动态主题管理（预设色板、持久化、TabBar 换色）
+├── pages/
+│   ├── tools/index.vue         # Tab 1：工具列表
+│   └── mine/index.vue          # Tab 2：我的
+├── static/tabbar/              # 原生 TabBar 普通态及各主题选中态图标
+└── wot-components.d.ts         # 按需声明实际使用的 Wot UI 全局组件类型
+```
+
+## 功能与变更记录
+
+| 日期 | 模块 / 功能点 | 说明 |
+| --- | --- | --- |
+| 2026-12-31 | 框架初始化 | 基于 uni-app `vite-ts` 官方模板初始化（Vue 3 + Vite + TS），配置应用名称「从羽的储物间」及微信 AppID `wxa9a96ef4cda988b9`。 |
+| 2026-12-31 | 双 Tab 基础框架 | 新增「工具列表」（品牌横幅、本地搜索过滤、三列工具卡片宫格、预置 9 个工具占位）和「我的」（头像卡片、功能菜单）两个页面与原生 TabBar，配套四宫格/人形矢量图标。 |
+| 2026-12-31 | 接入 Wot UI 组件库 | 引入新版 `@wot-ui/ui`（v2.x），配置 `easycom` 自动按需引入；工具页换用 `wd-search`、`wd-icon`、`wd-toast`（`useToast`），我的页换用 `wd-cell-group` / `wd-cell` 与 `wd-dialog`（`useDialog`）；通过 `src/wot-components.d.ts` 按需声明全局组件类型。 |
+| 2026-12-31 | 动态主题切换 | 默认主题为「湖水青 `#0d9488`」；内置 8 套主题色板（湖水青、暖琥珀、摩卡棕、松柏绿、静谧蓝、鸢尾紫、赤陶橘、暗夜墨黑）；基于 `wd-config-provider` + `useConfigProvider` 实现页面与弹窗/Toast 同步换色；横幅、头像渐变使用主题 CSS 变量；TabBar 文字色与选中态图标同步切换；主题选择本地持久化；「我的」页新增「主题外观」色卡切换面板。 |
+
+> 未来计划上线的工具模块（当前在工具列表中以占位卡片展示）：单位换算、科学计算器、随机数、二维码工具、颜色转换、倒计时、密码生成、日期计算、文本处理。
+
+## 开发约定
+
+1. **README 同步更新（重要）**：每次新增、修改或移除项目级功能点（例如新增工具模块、调整 TabBar、变更主题/全局配置、更换组件库或技术栈、改动核心交互等），都必须在本文档的 **「功能与变更记录」** 表格中补充一行记录（写明日期、模块与具体变更说明）。
+2. **Wot UI 组件类型声明**：新增页面里首次使用某个 `wd-xxx` 组件时，需同步在 `src/wot-components.d.ts` 的 `GlobalComponents` 接口中补充声明（不使用全量 `@wot-ui/ui/global`，避免类型检查检查库内所有未用组件源码报错）。
+3. **Wot UI 函数式组件引入路径**：`useToast` 从 `@wot-ui/ui/components/wd-toast` 引入，`useDialog` 从 `@wot-ui/ui/components/wd-dialog` 引入；同时页面中需放置 `<wd-toast />` / `<wd-dialog />` 挂载点，并保证页面顶层包裹 `<wd-config-provider>` 且调用了 `useConfigProvider({ themeVars })` 以继承动态主题。
+4. **新工具接入**：在 `src/pages/tools/index.vue` 的 `tools` 数组中为对应工具项补充页面路径 `path`（并注册到 `src/pages.json`），点击卡片会自动跳转。
