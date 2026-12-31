@@ -138,9 +138,11 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import AiModelPopup from '../../components/AiModelPopup.vue'
 import { useTheme } from '../../composables/useTheme'
+import { syncCloudData } from '../../composables/useCloudSync'
 import {
   deleteAiModel,
   getProviderPreset,
@@ -159,6 +161,15 @@ const models = ref<AiModelItem[]>(loadAiModels())
 const popupVisible = ref(false)
 const editingModel = ref<AiModelItem | null>(null)
 
+onShow(() => {
+  // 先展示本地缓存，云端登录/同步成功后刷新
+  syncCloudData()
+    .then((ok) => {
+      if (ok) models.value = loadAiModels()
+    })
+    .catch(() => {})
+})
+
 const getPreset = (key: string) => getProviderPreset(key)
 
 // ---------------- 弹窗与增删改 ----------------
@@ -174,16 +185,20 @@ const openEdit = (item: AiModelItem) => {
   popupVisible.value = true
 }
 
-const onSaveModel = (draft: AiModelDraft) => {
-  const { list, saved } = upsertAiModel(draft)
-  models.value = list
-  // 编辑后清除旧的测试结果
-  const nextResults = { ...testResults.value }
-  delete nextResults[saved.id]
-  testResults.value = nextResults
+const onSaveModel = async (draft: AiModelDraft) => {
+  try {
+    const { list, saved } = await upsertAiModel(draft)
+    models.value = list
+    // 编辑后清除旧的测试结果
+    const nextResults = { ...testResults.value }
+    delete nextResults[saved.id]
+    testResults.value = nextResults
 
-  if (!draft.id) {
-    uni.showToast({ title: '已添加到列表末尾，拖到首位可设为默认', icon: 'none' })
+    if (!draft.id) {
+      uni.showToast({ title: '已添加到列表末尾，拖到首位可设为默认', icon: 'none' })
+    }
+  } catch {
+    uni.showToast({ title: '保存失败，请检查网络后重试', icon: 'none' })
   }
 }
 
@@ -200,10 +215,16 @@ const openActions = (item: AiModelItem) => {
           confirmColor: '#ef4444',
           success: ({ confirm }) => {
             if (!confirm) return
-            models.value = deleteAiModel(item.id)
-            const nextResults = { ...testResults.value }
-            delete nextResults[item.id]
-            testResults.value = nextResults
+            deleteAiModel(item.id)
+              .then((list) => {
+                models.value = list
+                const nextResults = { ...testResults.value }
+                delete nextResults[item.id]
+                testResults.value = nextResults
+              })
+              .catch(() => {
+                uni.showToast({ title: '删除失败，请检查网络后重试', icon: 'none' })
+              })
           }
         })
       }
@@ -332,6 +353,13 @@ const onDragEnd = () => {
     next.splice(dragCurrentIndex.value, 0, moved)
     models.value = next
     saveAiModels(next)
+      .then((list) => {
+        models.value = list
+      })
+      .catch(() => {
+        models.value = loadAiModels()
+        uni.showToast({ title: '排序同步失败，请检查网络', icon: 'none' })
+      })
   }
   draggingId.value = ''
   deltaY.value = 0

@@ -1,3 +1,5 @@
+import { cloudAvailable, cloudRequest } from '../utils/request'
+
 export interface IdeaNote {
   id: string
   content: string
@@ -70,6 +72,37 @@ export function saveNotes(list: IdeaNote[]) {
   uni.setStorageSync(STORAGE_KEY, sortNotes(list))
 }
 
+// 云端同步用：用服务端数据整体替换本地镜像缓存
+export function replaceNotesCache(list: IdeaNote[]) {
+  saveNotes(list)
+}
+
+function normalizeCloudNote(raw: any): IdeaNote {
+  return {
+    id: String(raw.id),
+    content: typeof raw.content === 'string' ? raw.content : '',
+    remark: typeof raw.remark === 'string' ? raw.remark : '',
+    images: Array.isArray(raw.images) ? raw.images.map(String) : [],
+    colorKey: raw.colorKey || 'cream',
+    tag: raw.tag || '',
+    pinned: Boolean(raw.pinned),
+    createdAt: Number(raw.createdAt) || Date.now(),
+    updatedAt: Number(raw.updatedAt) || Date.now()
+  }
+}
+
+export async function syncNotesFromCloud(): Promise<IdeaNote[] | null> {
+  if (!cloudAvailable.value) return null
+  try {
+    const res = await cloudRequest<{ notes: any[] }>('/notes')
+    const list = (res.notes || []).map(normalizeCloudNote)
+    saveNotes(list)
+    return list
+  } catch {
+    return null
+  }
+}
+
 export function createNoteId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
@@ -108,18 +141,20 @@ export function persistImage(tempFilePath: string): Promise<string> {
   })
 }
 
-// 清理不再使用的本地图片文件（静默忽略非本地保存文件）
+// 清理不再使用的本地图片文件（跳过云端 HTTPS 地址；静默忽略非本地保存文件）
 export function removeSavedImages(paths: string[]) {
-  paths.forEach((filePath) => {
-    try {
-      uni.removeSavedFile({
-        filePath,
-        fail: () => {}
-      })
-    } catch {
-      // 忽略非 wx.saveFile 保存的文件
-    }
-  })
+  paths
+    .filter((filePath) => typeof filePath === 'string' && !/^https?:\/\//.test(filePath))
+    .forEach((filePath) => {
+      try {
+        uni.removeSavedFile({
+          filePath,
+          fail: () => {}
+        })
+      } catch {
+        // 忽略非 wx.saveFile 保存的文件
+      }
+    })
 }
 
 export interface NoteDraft {
@@ -131,13 +166,31 @@ export interface NoteDraft {
   pinned: boolean
 }
 
-export function addNote(draft: NoteDraft): IdeaNote {
+function normalizeDraft(draft: NoteDraft): NoteDraft {
+  return {
+    content: draft.content.trim(),
+    remark: draft.remark.trim(),
+    images: [...draft.images],
+    colorKey: draft.colorKey,
+    tag: draft.tag,
+    pinned: draft.pinned
+  }
+}
+
+export async function addNote(draft: NoteDraft): Promise<IdeaNote> {
+  const payload = normalizeDraft(draft)
+
+  if (cloudAvailable.value) {
+    const res = await cloudRequest<{ note: any }>('/notes', { method: 'POST', data: payload })
+    const note = normalizeCloudNote(res.note)
+    saveNotes([note, ...loadNotes().filter((item) => item.id !== note.id)])
+    return note
+  }
+
   const now = Date.now()
   const note: IdeaNote = {
     id: createNoteId(),
-    ...draft,
-    content: draft.content.trim(),
-    remark: draft.remark.trim(),
+    ...payload,
     createdAt: now,
     updatedAt: now
   }
@@ -145,21 +198,37 @@ export function addNote(draft: NoteDraft): IdeaNote {
   return note
 }
 
-export function updateNote(id: string, draft: NoteDraft): void {
+export async function updateNote(id: string, draft: NoteDraft): Promise<void> {
+  const payload = normalizeDraft(draft)
+
+  if (cloudAvailable.value) {
+    const res = await cloudRequest<{ note: any }>(`/notes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      data: payload
+    })
+    const note = normalizeCloudNote(res.note)
+    saveNotes([note, ...loadNotes().filter((item) => item.id !== id)])
+    return
+  }
+
   const list = loadNotes()
   const idx = list.findIndex((item) => item.id === id)
   if (idx === -1) return
   list[idx] = {
     ...list[idx],
-    ...draft,
-    content: draft.content.trim(),
-    remark: draft.remark.trim(),
+    ...payload,
     updatedAt: Date.now()
   }
   saveNotes(list)
 }
 
-export function deleteNoteById(id: string): void {
+export async function deleteNoteById(id: string): Promise<void> {
+  if (cloudAvailable.value) {
+    await cloudRequest(`/notes/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    saveNotes(loadNotes().filter((item) => item.id !== id))
+    return
+  }
+
   const list = loadNotes()
   const target = list.find((item) => item.id === id)
   saveNotes(list.filter((item) => item.id !== id))
@@ -168,7 +237,19 @@ export function deleteNoteById(id: string): void {
   }
 }
 
-export function toggleNotePin(id: string): void {
+export async function toggleNotePin(id: string): Promise<void> {
+  if (cloudAvailable.value) {
+    const target = loadNotes().find((item) => item.id === id)
+    if (!target) return
+    const res = await cloudRequest<{ note: any }>(`/notes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      data: { pinned: !target.pinned }
+    })
+    const note = normalizeCloudNote(res.note)
+    saveNotes([note, ...loadNotes().filter((item) => item.id !== id)])
+    return
+  }
+
   const list = loadNotes()
   const target = list.find((item) => item.id === id)
   if (!target) return

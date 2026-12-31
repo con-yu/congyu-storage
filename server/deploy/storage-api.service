@@ -1,0 +1,16 @@
+[Unit]
+Description=storage-api (小程序「储物间」后端)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/storage-backend
+ExecStart=/usr/bin/env node /opt/storage-backend/server.js
+Restart=always
+RestartSec=3
+EnvironmentFile=/opt/storage-backend/.env
+UMask=0022
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

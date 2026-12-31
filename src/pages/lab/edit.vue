@@ -178,6 +178,7 @@ import {
   requestOpenAiChatStream,
   type StreamRequestHandle
 } from '../../composables/useAiModels'
+import { cloudAvailable, uploadCloudImage } from '../../utils/request'
 
 const { themeVars } = useTheme()
 useConfigProvider({ themeVars })
@@ -409,6 +410,26 @@ const chooseImages = () => {
       const allPaths = Array.isArray(rawPaths) ? rawPaths : rawPaths ? [rawPaths] : []
       const tempPaths = allPaths.slice(0, remain)
       if (!tempPaths.length) return
+
+      if (cloudAvailable.value) {
+        // 云端模式：直接上传到服务器，使用返回的 HTTPS 地址
+        toast.loading('上传图片中…')
+        Promise.all(tempPaths.map((filePath) => uploadCloudImage(filePath).catch(() => '')))
+          .then((urls) => {
+            const uploaded = urls.filter(Boolean)
+            if (!uploaded.length) {
+              toast.show({ msg: '图片上传失败，请检查网络后重试', position: 'middle' })
+              return
+            }
+            images.value = [...images.value, ...uploaded].slice(0, MAX_IMAGES)
+          })
+          .finally(() => {
+            toast.close()
+          })
+        return
+      }
+
+      // 本地模式：保存为小程序本地持久文件
       toast.loading('保存图片中…')
       Promise.all(tempPaths.map(persistImage))
         .then((savedPaths) => {
@@ -432,7 +453,7 @@ const removeImage = (index: number) => {
   images.value.splice(index, 1)
 }
 
-const onSave = () => {
+const onSave = async () => {
   if (polishLoading.value) {
     toast.show('正在润色中，请稍候再保存')
     return
@@ -450,16 +471,23 @@ const onSave = () => {
     pinned: pinned.value
   }
 
-  if (editingId.value) {
-    updateNote(editingId.value, draft)
-  } else {
-    addNote(draft)
+  try {
+    if (editingId.value) {
+      await updateNote(editingId.value, draft)
+    } else {
+      await addNote(draft)
+    }
+  } catch {
+    toast.show({ msg: '保存失败，请检查网络后重试', position: 'middle' })
+    return
   }
 
-  // 清理本次编辑中移除且未再引用的已保存图片
-  const removedFiles = originalImages.filter((path) => !images.value.includes(path))
-  if (removedFiles.length) {
-    removeSavedImages(removedFiles)
+  // 本地模式：清理本次编辑中移除且未再引用的本地图片（云端模式由服务端自动清理）
+  if (!cloudAvailable.value) {
+    const removedFiles = originalImages.filter((path) => !images.value.includes(path))
+    if (removedFiles.length) {
+      removeSavedImages(removedFiles)
+    }
   }
 
   uni.navigateBack()
@@ -473,9 +501,13 @@ const confirmDelete = () => {
       msg: '便签和里面的图片都会被移除，不可恢复。',
       confirmButtonText: '删除'
     })
-    .then(() => {
-      deleteNoteById(editingId.value)
-      uni.navigateBack()
+    .then(async () => {
+      try {
+        await deleteNoteById(editingId.value)
+        uni.navigateBack()
+      } catch {
+        toast.show({ msg: '删除失败，请检查网络后重试', position: 'middle' })
+      }
     })
     .catch(() => {})
 }

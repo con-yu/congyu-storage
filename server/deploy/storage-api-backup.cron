@@ -1,0 +1,4 @@
+PATH=/usr/bin:/usr/local/bin
+SHELL=/bin/sh
+# 每日 04:15 备份 storage-api 的 SQLite（在线快照）与 uploads 到 /root/backup/rolling/，保留 14 天
+15 4 * * * root /usr/bin/env node /opt/storage-backend/backup.js >> /var/log/storage-api-backup.log 2>&1

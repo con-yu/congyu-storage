@@ -226,6 +226,7 @@ import {
   requestOpenAiChatStream,
   type StreamRequestHandle
 } from '../../composables/useAiModels'
+import { syncCloudData } from '../../composables/useCloudSync'
 
 const { themeVars } = useTheme()
 useConfigProvider({ themeVars })
@@ -368,9 +369,8 @@ const filterOptions = [
   { key: '__untagged__', label: '未分类' }
 ]
 
-onShow(() => {
+const applyNotes = (fresh: IdeaNote[]) => {
   const prevIds = new Set(notes.value.map((item) => item.id))
-  const fresh = loadNotes()
   const added: string[] = []
   fresh.forEach((item) => {
     if (isFirstLoad || !prevIds.has(item.id)) {
@@ -381,6 +381,16 @@ onShow(() => {
   enteringIds.value = Array.from(new Set([...enteringIds.value, ...added]))
   animSeedIndex = 0
   isFirstLoad = false
+}
+
+onShow(() => {
+  // 先展示本地缓存实现秒开，云端登录/同步成功后自动刷新为最新数据
+  applyNotes(loadNotes())
+  syncCloudData()
+    .then((ok) => {
+      if (ok) applyNotes(loadNotes())
+    })
+    .catch(() => {})
 })
 
 const getPaper = (key: string) => getPaperColor(key)
@@ -445,7 +455,12 @@ const openActions = (note: IdeaNote) => {
     success: ({ tapIndex }) => {
       if (tapIndex === 0) {
         toggleNotePin(note.id)
-        notes.value = loadNotes()
+          .then(() => {
+            notes.value = loadNotes()
+          })
+          .catch(() => {
+            toast.show({ msg: '操作失败，请检查网络后重试', position: 'middle' })
+          })
       } else if (tapIndex === 1) {
         goEdit(note.id)
       } else if (tapIndex === 2) {
@@ -463,12 +478,18 @@ const confirmDelete = (note: IdeaNote) => {
       confirmButtonText: '删除'
     })
     .then(() => {
-      // 先播放“揉纸消散”动画，结束后再移除数据与磁盘图片
+      // 先播放“揉纸消散”动画，结束后再移除数据与磁盘/云端图片
       removingIds.value = [...removingIds.value, note.id]
-      setTimeout(() => {
-        deleteNoteById(note.id)
-        notes.value = notes.value.filter((item) => item.id !== note.id)
-        removingIds.value = removingIds.value.filter((item) => item !== note.id)
+      setTimeout(async () => {
+        try {
+          await deleteNoteById(note.id)
+          notes.value = notes.value.filter((item) => item.id !== note.id)
+        } catch {
+          notes.value = loadNotes()
+          toast.show({ msg: '删除失败，请检查网络后重试', position: 'middle' })
+        } finally {
+          removingIds.value = removingIds.value.filter((item) => item !== note.id)
+        }
       }, 340)
     })
     .catch(() => {})

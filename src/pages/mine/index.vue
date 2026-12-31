@@ -89,6 +89,7 @@ import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
 import { useTheme } from '../../composables/useTheme'
 import { loadAiModels } from '../../composables/useAiModels'
+import { syncCloudData } from '../../composables/useCloudSync'
 import { computed, ref } from 'vue'
 
 const { themePresets, currentThemeKey, currentTheme, themeVars, setTheme, applyTabBar } = useTheme()
@@ -103,6 +104,11 @@ const aiModelValueText = computed(() => aiModels.value[0]?.modelName || '未配�
 onShow(() => {
   applyTabBar()
   aiModels.value = loadAiModels()
+  syncCloudData()
+    .then((ok) => {
+      if (ok) aiModels.value = loadAiModels()
+    })
+    .catch(() => {})
 })
 
 const goAiModels = () => {

@@ -8,6 +8,7 @@
 - **微信小程序 AppID**：`wxa9a96ef4cda988b9`
 - **仓库地址**：https://github.com/con-yu/congyu-storage
 - **当前支持平台**：微信小程序（`mp-weixin`）
+- **后端接口地址**：`https://www.conyu.top/storage-api`（自建 Node 服务，经 Cloudflare 隧道 + Nginx 反代提供 HTTPS）
 
 ## 技术栈
 
@@ -15,6 +16,7 @@
 - **构建工具**：Vite `5.2.8`
 - **组件库**：Wot UI（`@wot-ui/ui` `^2.6.0`，通过 `easycom` 按需引入）
 - **样式**：原生 CSS + CSS 变量主题方案，Sass（供 Wot UI 编译）
+- **后端**：Node.js 24 零第三方依赖（内置 `node:http` / `node:sqlite` / `node:crypto` / `fetch`），SQLite 持久化，JWT 鉴权，部署于 `118.178.224.228:/opt/storage-backend`
 
 ## 快速开始
 
@@ -42,14 +44,18 @@ npm run type-check
 
 ```text
 src/
-├── App.vue                     # 应用入口（全局启动逻辑、全局样式）
+├── App.vue                     # 应用入口（启动时恢复主题、尝试云端静默登录与同步）
 ├── manifest.json               # uni-app 应用配置（名称、微信 AppID 等）
 ├── pages.json                  # 页面路由、easycom 规则、原生 TabBar 配置
+├── config.ts                   # 云端后端接口根地址（CLOUD_API_BASE）
+├── utils/
+│   └── request.ts              # 微信静默登录、token 注入、401 自动重登重试、图片上传
 ├── composables/
 │   ├── useTheme.ts             # 全局动态主题管理（预设色板、持久化、TabBar 换色）
-│   ├── useIdeaNotes.ts         # 实验台便签数据模型、本地持久化、图片存删与纸色/标签常量
+│   ├── useIdeaNotes.ts         # 实验台便签数据模型、云端/本地双模式 CRUD、图片存删与纸色/标签常量
 │   ├── usePasswordGen.ts       # 密码生成算法（拒绝采样随机数、规则约束、熵值评估、短语词库、剪贴板自动清理）
-│   └── useAiModels.ts          # 全局 AI 模型配置存取、供应商预置及 OpenAI 兼容连通性测试
+│   ├── useAiModels.ts          # 全局 AI 模型配置（云端/本地双模式）、供应商预置及 OpenAI 兼容请求
+│   └── useCloudSync.ts         # 首次登录迁移本机旧数据到云端、刷新本地镜像缓存
 ├── components/
 │   └── AiModelPopup.vue        # 添加/编辑 AI 模型弹窗（浅色主题风格、可折叠 Base URL）
 ├── pages/
@@ -64,7 +70,60 @@ src/
 │       └── edit.vue            # 奇思妙想实验台：新建/编辑便签页
 ├── static/tabbar/              # 原生 TabBar 普通态及各主题选中态图标
 └── wot-components.d.ts         # 按需声明实际使用的 Wot UI 全局组件类型
+
+server/                         # 后端服务源码（部署到服务器 /opt/storage-backend）
+├── server.js                   # 零依赖 Node HTTP 服务（登录/便签/图片上传/AI 模型同步）
+├── backup.js                   # 每日备份脚本（SQLite 在线快照 + uploads，保留 14 天）
+├── .env.example                # 环境变量示例（真实 .env 只在服务器保存）
+└── deploy/
+    ├── nginx.conf              # Nginx /storage-api/ 反代与 uploads 静态服务配置
+    ├── storage-api.service     # systemd 服务定义
+    └── storage-api-backup.cron # 每日 04:15 备份定时任务
 ```
+
+## 后端服务与云端同步
+
+### 在线服务信息
+
+| 项 | 值 |
+| --- | --- |
+| 服务器 | `118.178.224.228`（Alibaba Cloud Linux 3，Node v24） |
+| 服务目录 | `/opt/storage-backend/`（SQLite 数据库与上传图片在 `data/`） |
+| 进程管理 | systemd 服务 `storage-api`（`/usr/bin/env node /opt/storage-backend/server.js`，监听 `127.0.0.1:5062`） |
+| 对外接口 | `https://www.conyu.top/storage-api`（Cloudflare 隧道 → Nginx `/storage-api/` 反代；上传图片走 `/storage-api/uploads/` 静态服务） |
+| 数据库 | `/opt/storage-backend/data/storage.db`（SQLite，WAL 模式） |
+| 环境变量 | `/opt/storage-backend/.env`（权限 600，含 `WX_APPID`、`WX_APPSECRET`、`TOKEN_SECRET`） |
+| 每日备份 | 04:15 自动打包到 `/root/backup/rolling/`，保留 14 天（日志 `/var/log/storage-api-backup.log`） |
+
+### 首次启用云端同步的两步操作
+
+1. **填入微信 AppSecret**：在微信公众平台「开发管理 → 开发设置」获取 AppSecret，SSH 登录服务器后编辑 `/opt/storage-backend/.env`，把 `WX_APPSECRET=` 填上并执行 `systemctl restart storage-api`（**不要提交到仓库或发到聊天里**）。
+2. **配置小程序合法域名**：在微信公众平台「开发管理 → 开发设置 → 服务器域名」把 `https://www.conyu.top` 加入 `request 合法域名`、`uploadFile 合法域名`、`downloadFile 合法域名`。
+
+> 未完成以上配置或接口不可达时，小程序会自动退回**纯本地模式**（现有功能不受影响）；配置就绪后下次进入自动静默登录并切换为云端同步，首次登录会把本机已有便签（含本地图片）与 AI 模型配置按 id 去重自动迁移上云。
+
+### 接口速查（前缀 `https://www.conyu.top/storage-api`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /health` | 健康检查（无需登录） |
+| `POST /auth/login` | 微信 `code` 换 `openid`，返回 30 天有效 JWT |
+| `GET /me` | 校验登录态 |
+| `GET /notes` · `POST /notes` | 当前用户便签列表 / 新建（支持同 id 幂等更新，便于迁移） |
+| `PUT /notes/:id` · `DELETE /notes/:id` | 更新 / 删除（校验归属，自动清理被移除的图片文件） |
+| `POST /upload` | 原始二进制上传图片（jpg/png/gif/webp，≤10MB，返回 HTTPS 地址） |
+| `GET /ai-models` · `PUT /ai-models` | 读取 / 整表保存有序 AI 模型配置（API Key 以 AES-256-GCM 密文落库） |
+
+### 后端更新部署
+
+```bash
+# 上传后端代码（含改动后的 server.js / backup.js / deploy 配置）
+bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" server.js backup.js .env.example deploy/nginx.conf deploy/storage-api.service deploy/storage-api-backup.cron
+# 重启服务并验证
+bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "systemctl restart storage-api && curl -s http://127.0.0.1/storage-api/health"
+```
+
+修改 Nginx 配置后需在服务器执行 `nginx -t && nginx -s reload`。
 
 ## 功能与变更记录
 
@@ -78,6 +137,7 @@ src/
 | 2026-12-31 | 小程序更名「储物间」 | 去除原名称中的个人名字样：应用名改为「储物间」（`manifest.json` 的 `name`、页面导航栏标题、首页横幅）；「我的」页昵称改为「储物间主人」、头像单字改为「储」，页脚与「关于储物间」弹窗标题同步更新，README 全文同步替换。 |
 | 2026-12-31 | 清理无效占位工具卡片 | 从工具列表移除尚未开发的 8 个占位卡片（单位换算、科学计算器、随机数、二维码工具、颜色转换、倒计时、日期计算、文本处理），首页只保留已上线可直接跳转的「奇思妙想实验台」和「密码生成」；`ToolItem.path` 改为必填字段，移除点击占位时的「敬请期待」Toast 逻辑及多余 `wd-toast` 挂载点，工具总数徽标与搜索过滤自动按 2 个已上线工具统计；更新开发约定第 4 条为新工具上线后再追加。 |
 | 2026-12-31 | 密码生成工具上线 | 工具列表「密码生成」卡片接入独立页面 `src/pages/password/index.vue`，算法与配置逻辑位于 `src/composables/usePasswordGen.ts`，纯本地离线计算（不联网、不调用 AI）；采用极客仪表盘风（深墨保险柜密码屏、大小写/数字/符号四色分色高亮与图例、按信息熵计算比特数的强度等级条、点屏幕快速复制），点击「换一组」播放 0.46s 老虎机字符滚动从左到右逐个定格动效，调整配置时实时防抖刷新不打断；支持「随机字符密码」和「易记密码短语」两种模式：随机模式支持 4~64 位滑块+精确输入、大写/小写/数字/符号四类开关、「每类至少包含 1 个」、符号池直接自定义编辑与三种快捷模板（日常通用/高强度全符号/无括号引号）、排除易混淆字符（0/O/o、1/l/I）、避免连续重复字符（相邻替换法保证一遍收敛）、自定义排除字符输入框；易记短语模式基于约 300 词内置离线英文词库组合，支持 2~6 个单词滑块、三位数字插入（如 maple-river-482-cloud）、单词首字母大写开关和 4 种分隔符（- . _ 或无）；随机源优先使用运行时 `crypto.getRandomValues` 配合拒绝采样消除模偏差（不可用时回退 Math.random），字符池去重；支持批量候选 5 条一键换一批与点选复制；安全隐私功能包含「60 秒自动清空剪贴板」（默认可控开启，到期仅当剪贴板仍是该密码时才清空，离开页面定时器继续生效）和「可开关的本机复制历史」（默认关闭，开启后记录主动复制的密码最多 20 条，关闭开关自动清空历史）；用户配置自动持久化到本地；README 待上线清单移除密码生成。 |
+| 2026-12-31 | 接入自建后端：微信登录 + 云端数据同步 | 在服务器 `118.178.224.228` 部署零依赖 Node 24 后端 `/opt/storage-backend`（systemd `storage-api`，监听 `127.0.0.1:5062`，Node 内置 `node:sqlite` 存 `data/storage.db`），通过现有 Cloudflare 隧道 + Nginx 暴露 `https://www.conyu.top/storage-api`（`/storage-api/uploads/` 静态服务随机文件名图片，Nginx 配置见 `server/deploy/nginx.conf`）；实现微信静默登录（`POST /auth/login` 用 `code2session` 换 openid 并签发 30 天 HS256 JWT）、便签 CRUD（按 user_id 隔离、同 id 幂等更新、删除/移除图片时自动清理服务器文件）、图片上传（原始二进制、魔数校验 jpg/png/gif/webp、10MB 限制）、AI 模型配置云同步（整表有序 PUT/GET，API Key 用 AES-256-GCM 密文落库不回显明文日志），并配置每日 04:15 SQLite 快照 + uploads 打包备份任务（`server/backup.js`，保留 14 天）；前端新增 `src/config.ts`、`src/utils/request.ts`（静默登录、token 注入、401 自动重登重试、`uni.uploadFile` 图片上传）与 `src/composables/useCloudSync.ts`（首次登录按 id 去重自动迁移本机旧便签及本地图片、旧 AI 模型配置到云端，并刷新本地镜像缓存）；`useIdeaNotes.ts` / `useAiModels.ts` 改为云端优先 + 本地镜像/本地降级双模式，实验台主页/编辑页、AI 模型页与「我的」页接入异步调用和失败提示；后端未配置 AppSecret 或未配合法域名/不可达时自动退回纯本地模式。 |
 | 2026-12-31 | AI 润色支持多风格选择 | 便签编辑页 AI 润色新增 5 种预设风格：自然通顺（默认）、精炼短句、文艺有画面、轻松幽默、清晰正式，每种风格有独立的专属润色提示词（均约束保留原意事实、不加标题序号引号解释）；主按钮文案实时显示当前风格（如「AI 润色 · 文艺有画面」），点击直接按当前风格流式润色；下方一排风格胶囊支持点击即切换风格并立即开始润色（正文为空时仅切换不报错）；所选风格持久化到本地记忆；撤销由单次备份升级为多步历史栈（`undoStack`，上限 10 步），连续尝试多种风格可一步步撤销回原稿，撤销按钮显示剩余可撤销步数；某次润色失败只回退本次快照恢复原内容。 |
 | 2026-12-31 | 便签书写新增「AI 润色」 | 便签独立编辑页 `src/pages/lab/edit.vue` 纸张卡下方新增「AI 润色」按钮，调用全局默认模型（`requestOpenAiChatStream`）流式将润色结果直接写回正文输入框；润色规则约束为修正错别字/语病、精炼自然、严格保留原意与语气，不扩写、不加标题序号引号解释，有备注时把备注作为背景上下文供模型理解但不写入正文；润色期间正文框暂时禁用防光标冲突、按钮显示旋转图标与「AI 润色中…」，正文为空或未配置模型时分别给出提示与跳转「AI 模型接入」引导；润色前自动备份原文，完成后显示「撤销润色」按钮一键还原，请求失败自动恢复原稿并提示原因；离开页面自动中止润色流，润色未完成时点击保存会被拦截提示。 |
 | 2026-12-31 | 灵感火花升级为流式输出（SSE） | `useAiModels.ts` 新增 `requestOpenAiChatStream`：微信小程序端通过 `wx.request` 开启 `enableChunked: true` 配合 `RequestTask.onChunkReceived` 接收 SSE 分块流（基础库 ≥2.20.2），非小程序端自动回退非流式请求；实现纯 JS 增量 UTF-8 解码器防止跨 chunk 汉字截断乱码（不依赖 TextDecoder），维护 SSE 行缓冲区仅处理完整 `data:` 行、忽略 `[DONE]` 与心跳注释，只读取 `delta.content`（过滤推理模型的 `reasoning_content` 思考过程），同 chunk 内多个 token 合并回调减少 `setData`；实验台卡片逐字流式展示脑洞并带闪烁光标「▍」，首个内容 token 到达前显示「AI 正在构思脑洞…」等待态；流式文本更新不再重挂 DOM 节点（改按请求会话 key 触发一次翻牌动画）；若中途断网但已有部分内容则保留部分脑洞并提示，离开页面 `onUnload` 自动 `abort()` 中止请求。 |

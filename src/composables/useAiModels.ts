@@ -1,3 +1,5 @@
+import { cloudAvailable, cloudRequest } from '../utils/request'
+
 export interface AiProviderPreset {
   key: string
   name: string
@@ -119,14 +121,60 @@ export function loadAiModels(): AiModelItem[] {
   }
 }
 
-export function saveAiModels(list: AiModelItem[]) {
+function saveAiModelsLocal(list: AiModelItem[]) {
   uni.setStorageSync(STORAGE_KEY, list)
 }
 
-export function upsertAiModel(draft: AiModelDraft): { list: AiModelItem[]; saved: AiModelItem } {
+// 云端同步用：用服务端数据整体替换本地镜像缓存
+export function replaceAiModelsCache(list: AiModelItem[]) {
+  saveAiModelsLocal(list)
+}
+
+function normalizeCloudAiModel(raw: any): AiModelItem {
+  return {
+    id: String(raw.id),
+    providerKey: raw.providerKey || 'custom',
+    providerName: raw.providerName || getProviderPreset(raw.providerKey).name,
+    modelName: raw.modelName || '',
+    apiKey: raw.apiKey || '',
+    baseUrl: raw.baseUrl || '',
+    createdAt: Number(raw.createdAt) || Date.now(),
+    updatedAt: Number(raw.updatedAt) || Date.now()
+  }
+}
+
+export async function syncAiModelsFromCloud(): Promise<AiModelItem[] | null> {
+  if (!cloudAvailable.value) return null
+  try {
+    const res = await cloudRequest<{ models: any[] }>('/ai-models')
+    const list = (res.models || []).map(normalizeCloudAiModel)
+    saveAiModelsLocal(list)
+    return list
+  } catch {
+    return null
+  }
+}
+
+// 保存完整有序列表（拖动排序 / 增删改均走这里）：云端可用时 PUT 同步，否则写本地
+export async function saveAiModels(list: AiModelItem[]): Promise<AiModelItem[]> {
+  if (cloudAvailable.value) {
+    const res = await cloudRequest<{ models: any[] }>('/ai-models', {
+      method: 'PUT',
+      data: { models: list }
+    })
+    const saved = (res.models || []).map(normalizeCloudAiModel)
+    saveAiModelsLocal(saved)
+    return saved
+  }
+  saveAiModelsLocal(list)
+  return list
+}
+
+export async function upsertAiModel(draft: AiModelDraft): Promise<{ list: AiModelItem[]; saved: AiModelItem }> {
   const list = loadAiModels()
   const now = Date.now()
   const normalizedBase = draft.baseUrl.trim().replace(/\/+$/, '')
+  let saved: AiModelItem | null = null
 
   if (draft.id) {
     const idx = list.findIndex((item) => item.id === draft.id)
@@ -140,32 +188,33 @@ export function upsertAiModel(draft: AiModelDraft): { list: AiModelItem[]; saved
         baseUrl: normalizedBase,
         updatedAt: now
       }
-      const saved = list[idx]
-      saveAiModels(list)
-      return { list, saved }
+      saved = list[idx]
     }
   }
 
-  // 新增模型放到列表末尾，拖动到第一位才成为默认模型
-  const saved: AiModelItem = {
-    id: now.toString(36) + Math.random().toString(36).slice(2, 7),
-    providerKey: draft.providerKey,
-    providerName: draft.providerName,
-    modelName: draft.modelName.trim(),
-    apiKey: draft.apiKey.trim(),
-    baseUrl: normalizedBase,
-    createdAt: now,
-    updatedAt: now
+  if (!saved) {
+    // 新增模型放到列表末尾，拖动到第一位才成为默认模型
+    saved = {
+      id: now.toString(36) + Math.random().toString(36).slice(2, 7),
+      providerKey: draft.providerKey,
+      providerName: draft.providerName,
+      modelName: draft.modelName.trim(),
+      apiKey: draft.apiKey.trim(),
+      baseUrl: normalizedBase,
+      createdAt: now,
+      updatedAt: now
+    }
+    list.push(saved)
   }
-  list.push(saved)
-  saveAiModels(list)
-  return { list, saved }
+
+  const finalList = await saveAiModels(list)
+  const finalSaved = finalList.find((item) => item.id === saved!.id) || saved
+  return { list: finalList, saved: finalSaved }
 }
 
-export function deleteAiModel(id: string): AiModelItem[] {
-  const list = loadAiModels().filter((item) => item.id !== id)
-  saveAiModels(list)
-  return list
+export async function deleteAiModel(id: string): Promise<AiModelItem[]> {
+  const next = loadAiModels().filter((item) => item.id !== id)
+  return await saveAiModels(next)
 }
 
 export interface ConnectionTestResult {
