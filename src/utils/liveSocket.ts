@@ -116,13 +116,14 @@ function openSocket() {
   isAuthed = false
 
   logWs('状态', { status: 'connecting', url: LIVE_WS_URL })
-  // 使用原生 wx.connectSocket：同步返回真正的 SocketTask
-  //（uni.connectSocket 不传回调会被 uni-app 包装成 Promise，导致 task.onOpen is not a function）
+  // 关键：绕过 uni-app 对裸 wx/uni.connectSocket 的 Proxy 包装（其会把无回调 connectSocket 包成 Promise），
+  // 通过 globalThis.wx（不会被编译期 wx -> wx$1 标识符替换）直接调用原生接口，同步拿到真正的 SocketTask。
+  const nativeWx = (globalThis as any).wx
   let task: WechatMiniprogram.SocketTask
-  if (typeof wx !== 'undefined' && typeof wx.connectSocket === 'function') {
-    task = wx.connectSocket({ url: LIVE_WS_URL })
+  if (nativeWx && typeof nativeWx.connectSocket === 'function') {
+    task = nativeWx.connectSocket({ url: LIVE_WS_URL })
   } else {
-    // 其他端兜底：显式传入 complete 回调阻止 uni 包装成 Promise
+    // 非微信原生环境兜底：显式传入 complete 回调阻止 uni 包装成 Promise
     task = (uni.connectSocket as any)({ url: LIVE_WS_URL, complete: () => {} })
   }
   socketTask = task
