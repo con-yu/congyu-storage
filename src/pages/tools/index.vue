@@ -91,7 +91,14 @@ const tools: ToolItem[] = [
   { name: '二维码工具', desc: '生成与识别', icon: 'qrcode', color: '#7c3aed', bgColor: '#f2edff' },
   { name: '颜色转换', desc: 'HEX / RGB', icon: 'brush', color: '#e11d48', bgColor: '#ffedf2' },
   { name: '倒计时', desc: '专注与提醒', icon: 'clock-circle', color: '#0891b2', bgColor: '#e6f8fb' },
-  { name: '密码生成', desc: '随机安全密码', icon: 'lock', color: '#ea580c', bgColor: '#fff0e8' },
+  {
+    name: '密码生成',
+    desc: '随机/短语密码',
+    icon: 'lock',
+    color: '#ea580c',
+    bgColor: '#fff0e8',
+    path: '/pages/password/index'
+  },
   { name: '日期计算', desc: '间隔天数推算', icon: 'calendar-line', color: '#4f46e5', bgColor: '#eef0ff' },
   { name: '文本处理', desc: '去重/统计/转换', icon: 'edit', color: '#0d9488', bgColor: '#e7f8f5' }
 ]
