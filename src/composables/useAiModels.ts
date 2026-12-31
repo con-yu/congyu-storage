@@ -356,3 +356,284 @@ export function requestOpenAiChat(
     })
   })
 }
+
+export interface StreamRequestHandle {
+  promise: Promise<OpenAiChatResult>
+  abort: () => void
+}
+
+// 纯 JS 增量 UTF-8 解码器：保留跨 chunk 的不完整字节，避免中文被 TCP 分包截断产生乱码
+function createUtf8StreamDecoder() {
+  let pending: number[] = []
+
+  const bytesToString = (codes: number[]): string => {
+    let result = ''
+    for (let i = 0; i < codes.length; i++) {
+      result += String.fromCharCode(codes[i])
+    }
+    return result
+  }
+
+  return {
+    push(bytes: Uint8Array): string {
+      const all = new Uint8Array(pending.length + bytes.length)
+      all.set(pending, 0)
+      all.set(bytes, pending.length)
+
+      let i = 0
+      const out: number[] = []
+      while (i < all.length) {
+        const b0 = all[i]
+        let len = 1
+        let cp = b0
+
+        if (b0 < 0x80) {
+          len = 1
+          cp = b0
+        } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+          len = 2
+          cp = b0 & 0x1f
+        } else if (b0 >= 0xe0 && b0 <= 0xef) {
+          len = 3
+          cp = b0 & 0x0f
+        } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+          len = 4
+          cp = b0 & 0x07
+        } else {
+          out.push(0xfffd)
+          i++
+          continue
+        }
+
+        if (i + len > all.length) {
+          pending = Array.from(all.slice(i))
+          return bytesToString(out)
+        }
+
+        let valid = true
+        for (let j = 1; j < len; j++) {
+          const bj = all[i + j]
+          if ((bj & 0xc0) !== 0x80) {
+            valid = false
+            break
+          }
+          cp = (cp << 6) | (bj & 0x3f)
+        }
+
+        if (!valid) {
+          out.push(0xfffd)
+          i++
+          continue
+        }
+
+        if (cp > 0xffff) {
+          const u = cp - 0x10000
+          out.push(0xd800 + (u >> 10), 0xdc00 + (u & 0x3ff))
+        } else {
+          out.push(cp)
+        }
+        i += len
+      }
+
+      pending = []
+      return bytesToString(out)
+    }
+  }
+}
+
+// 流式（SSE）对话请求：小程序端使用 wx.request enableChunked 逐包接收，其余平台回退非流式
+export function requestOpenAiChatStream(
+  model: Pick<AiModelItem, 'baseUrl' | 'modelName' | 'apiKey'>,
+  messages: OpenAiChatMessage[],
+  onDelta: (fullText: string, delta: string) => void,
+  timeoutMs = 60000
+): StreamRequestHandle {
+  const baseUrl = model.baseUrl.trim()
+  const modelName = model.modelName.trim()
+  const apiKey = model.apiKey.trim()
+
+  // #ifndef MP-WEIXIN
+  const fallbackPromise = requestOpenAiChat(model, messages, timeoutMs).then((res) => {
+    if (res.ok && res.content) onDelta(res.content, res.content)
+    return res
+  })
+  return { promise: fallbackPromise, abort: () => {} }
+  // #endif
+
+  // #ifdef MP-WEIXIN
+  if (!baseUrl || !modelName || !apiKey) {
+    return {
+      promise: Promise.resolve({ ok: false, content: '', error: '默认模型的接口地址、模型名或 API Key 未填写完整' }),
+      abort: () => {}
+    }
+  }
+
+  const url = normalizeChatCompletionsUrl(baseUrl)
+  let task: WechatMiniprogram.RequestTask | null = null
+  let abortedByUser = false
+
+  const promise = new Promise<OpenAiChatResult>((resolve) => {
+    let settled = false
+    let httpStatus = 0
+    let fullText = ''
+    let sseBuffer = ''
+    let errorRaw = ''
+    let streamError = ''
+    const decoder = createUtf8StreamDecoder()
+
+    const settle = (result: OpenAiChatResult) => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+
+    const parseSseLine = (line: string): string => {
+      const t = line.trim()
+      if (!t || t.startsWith(':') || !t.startsWith('data:')) return ''
+      const payload = t.slice(5).trim()
+      if (!payload || payload === '[DONE]') return ''
+      try {
+        const json = JSON.parse(payload)
+        if (json?.error?.message) {
+          streamError = String(json.error.message)
+          return ''
+        }
+        const content = json?.choices?.[0]?.delta?.content
+        if (typeof content === 'string') return content
+        if (Array.isArray(content)) {
+          return content
+            .map((part: any) => (part && typeof part.text === 'string' ? part.text : ''))
+            .join('')
+        }
+      } catch {
+        // 忽略非 JSON 数据行
+      }
+      return ''
+    }
+
+    task = wx.request({
+      url,
+      method: 'POST',
+      timeout: timeoutMs,
+      enableChunked: true,
+      responseType: 'arraybuffer',
+      header: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${apiKey}`
+      },
+      data: {
+        model: modelName,
+        messages,
+        stream: true
+      },
+      success: (res) => {
+        const statusCode = res.statusCode || httpStatus || 0
+        if (httpStatus < 400 && sseBuffer) {
+          fullText += parseSseLine(sseBuffer)
+          sseBuffer = ''
+        }
+
+        if (statusCode >= 200 && statusCode < 300 && !streamError) {
+          const cleanedFull = fullText.trim()
+          if (cleanedFull) {
+            settle({ ok: true, content: cleanedFull, error: '' })
+          } else {
+            settle({ ok: false, content: '', error: '模型未返回有效文本，请重试或更换默认模型' })
+          }
+          return
+        }
+
+        if (streamError) {
+          settle({ ok: false, content: fullText, error: streamError })
+          return
+        }
+
+        let parsedBody: unknown = errorRaw
+        try {
+          parsedBody = JSON.parse(errorRaw)
+        } catch {
+          // errorRaw 非 JSON，直接交给 extractErrorMessage 处理
+        }
+        settle({
+          ok: false,
+          content: fullText,
+          error: extractErrorMessage(parsedBody, statusCode || 500)
+        })
+      },
+      fail: (err) => {
+        const errMsg = err?.errMsg || ''
+        if (abortedByUser) {
+          settle({ ok: false, content: fullText, error: '已取消生成' })
+          return
+        }
+        // 若已收到部分文本，把部分文本带回让上层决定保留
+        if (errMsg.includes('url not in domain list')) {
+          settle({
+            ok: false,
+            content: fullText,
+            error: '域名未加入 request 合法域名：请在微信开发者工具勾选“不校验合法域名”后重试，或真机开启调试模式。'
+          })
+        } else if (errMsg.includes('timeout')) {
+          settle({
+            ok: false,
+            content: fullText,
+            error: `模型响应超时（${Math.round(timeoutMs / 1000)}s），推理模型耗时较长，可稍后重试或换一个响应更快的模型。`
+          })
+        } else {
+          settle({
+            ok: false,
+            content: fullText,
+            error: `网络请求失败（${errMsg || '连接中断'}）`
+          })
+        }
+      }
+    })
+
+    task.onHeadersReceived((res) => {
+      httpStatus = Number(res.statusCode) || 0
+    })
+
+    task.onChunkReceived((chunkRes) => {
+      const bytes = new Uint8Array(chunkRes.data as ArrayBuffer)
+      const decoded = decoder.push(bytes)
+      if (httpStatus >= 400) {
+        errorRaw += decoded
+        return
+      }
+
+      sseBuffer += decoded
+      const lines = sseBuffer.split('\n')
+      sseBuffer = lines.pop() || ''
+
+      let batchDelta = ''
+      for (const line of lines) {
+        batchDelta += parseSseLine(line)
+      }
+
+      if (streamError) {
+        task?.abort()
+        settle({ ok: false, content: fullText, error: streamError })
+        return
+      }
+
+      if (batchDelta) {
+        fullText += batchDelta
+        onDelta(fullText, batchDelta)
+      }
+    })
+  })
+
+  return {
+    promise,
+    abort: () => {
+      abortedByUser = true
+      try {
+        task?.abort()
+      } catch {
+        // 忽略已完成任务的 abort 异常
+      }
+    }
+  }
+  // #endif
+}

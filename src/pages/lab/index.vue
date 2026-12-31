@@ -21,9 +21,14 @@
             <text class="prompt-refresh-text">{{ promptLoading ? '思考中' : '换一条' }}</text>
           </view>
         </view>
-        <text :key="promptText" class="prompt-text" :class="{ 'prompt-text-loading': promptLoading }">
-          {{ promptText }}
-        </text>
+        <text
+          :key="promptFlipKey"
+          class="prompt-text"
+          :class="{ 'prompt-thinking': promptLoading && !promptText }"
+        >{{ promptLoading ? (promptText || 'AI 正在构思脑洞…') : promptText }}<text
+          v-if="promptLoading && promptText"
+          class="stream-cursor"
+        >▍</text></text>
       </view>
 
       <!-- 分类筛选 -->
@@ -201,7 +206,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onShow, onUnload } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
@@ -216,7 +221,11 @@ import {
   toggleNotePin,
   type IdeaNote
 } from '../../composables/useIdeaNotes'
-import { loadAiModels, requestOpenAiChat } from '../../composables/useAiModels'
+import {
+  loadAiModels,
+  requestOpenAiChatStream,
+  type StreamRequestHandle
+} from '../../composables/useAiModels'
 
 const { themeVars } = useTheme()
 useConfigProvider({ themeVars })
@@ -231,7 +240,7 @@ const removingIds = ref<string[]>([])
 let isFirstLoad = true
 let animSeedIndex = 0
 
-// ---------------- AI 灵感火花 ----------------
+// ---------------- AI 灵感火花（流式 SSE 输出） ----------------
 
 const PROMPT_CACHE_KEY = 'idea_lab_ai_prompt_cache'
 const DEFAULT_PROMPT_HINT = '点右上角「换一条」，让 AI 帮你迸一个新脑洞吧 ✨'
@@ -239,6 +248,13 @@ const DEFAULT_PROMPT_HINT = '点右上角「换一条」，让 AI 帮你迸一�
 const cachedPrompt = uni.getStorageSync(PROMPT_CACHE_KEY)
 const promptText = ref<string>(typeof cachedPrompt === 'string' && cachedPrompt ? cachedPrompt : DEFAULT_PROMPT_HINT)
 const promptLoading = ref(false)
+const promptFlipKey = ref(0)
+let activeStream: StreamRequestHandle | null = null
+
+onUnload(() => {
+  activeStream?.abort()
+  activeStream = null
+})
 
 const cleanAiPrompt = (raw: string): string => {
   let s = raw.replace(/\s+/g, ' ').trim()
@@ -283,28 +299,39 @@ const nextPrompt = async () => {
     return
   }
 
+  const previousPrompt = promptText.value !== DEFAULT_PROMPT_HINT ? promptText.value : ''
   promptLoading.value = true
-  const previous = promptText.value !== DEFAULT_PROMPT_HINT ? promptText.value : ''
+  promptText.value = ''
+  promptFlipKey.value += 1
 
-  const result = await requestOpenAiChat(defaultModel, [
-    {
-      role: 'system',
-      content:
-        '你是一个充满想象力和生活情趣的脑洞创意官。请给出 1 条新颖、具体、有画面感的脑洞小问题或灵感点子，最好把日常事物和反常的想象结合在一起，轻松有趣，不要老套。要求：只输出这一条脑洞本身，控制在 20~45 个汉字以内，不要序号、不要引号、不要解释、不要任何前缀或 Markdown 格式。'
-    },
-    {
-      role: 'user',
-      content: previous
-        ? `请生成一个和这条完全不同方向的新脑洞，避免重复或相似：「${previous}」`
-        : '请给我一个新奇有趣的脑洞问题或灵感点子。'
+  const streamHandle = requestOpenAiChatStream(
+    defaultModel,
+    [
+      {
+        role: 'system',
+        content:
+          '你是一个充满想象力和生活情趣的脑洞创意官。请给出 1 条新颖、具体、有画面感的脑洞小问题或灵感点子，最好把日常事物和反常的想象结合在一起，轻松有趣，不要老套。要求：只输出这一条脑洞本身，控制在 20~45 个汉字以内，不要序号、不要引号、不要解释、不要任何前缀或 Markdown 格式。'
+      },
+      {
+        role: 'user',
+        content: previousPrompt
+          ? `请生成一个和这条完全不同方向的新脑洞，避免重复或相似：「${previousPrompt}」`
+          : '请给我一个新奇有趣的脑洞问题或灵感点子。'
+      }
+    ],
+    (fullText) => {
+      promptText.value = fullText
     }
-  ])
-
+  )
+  activeStream = streamHandle
+  const result = await streamHandle.promise
+  if (activeStream === streamHandle) activeStream = null
   promptLoading.value = false
 
   if (result.ok) {
     const cleaned = cleanAiPrompt(result.content)
     if (!cleaned) {
+      promptText.value = previousPrompt || DEFAULT_PROMPT_HINT
       toast.show({ msg: '这次模型返回为空，再点一次试试', position: 'middle' })
       return
     }
@@ -313,7 +340,17 @@ const nextPrompt = async () => {
     return
   }
 
-  // 失败保留当前文案，并给出明确原因
+  // 失败或中途断网：已有流式部分内容则保留部分内容，否则恢复原脑洞
+  const partial = cleanAiPrompt(result.content)
+  if (partial && partial.length >= 8) {
+    promptText.value = partial
+    toast.show({ msg: '连接中断，已保留已生成的部分内容', duration: 2600, position: 'middle' })
+    return
+  }
+
+  promptText.value = previousPrompt || DEFAULT_PROMPT_HINT
+  if (result.error.includes('已取消')) return
+
   if (result.error.length > 42 || result.error.includes('合法域名')) {
     dialog.alert({
       title: 'AI 生成失败',
@@ -533,8 +570,34 @@ const confirmDelete = (note: IdeaNote) => {
   transition: opacity 0.2s ease;
 }
 
-.prompt-text-loading {
-  opacity: 0.5;
+.prompt-thinking {
+  animation: thinkingPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes thinkingPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.stream-cursor {
+  margin-left: 2rpx;
+  font-weight: 400;
+  animation: cursorBlink 0.8s step-end infinite;
+}
+
+@keyframes cursorBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
 }
 
 @keyframes flipText {
