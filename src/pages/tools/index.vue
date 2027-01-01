@@ -9,7 +9,6 @@
         <view class="banner-label">
           <wd-icon name="bulb" size="32rpx" color="#ffffff" />
           <text class="banner-label-text">冷知识</text>
-          <view class="banner-ai-badge">{{ funFactSource === 'ai' ? 'AI 生成' : '精选知识' }}</view>
         </view>
         <view
           class="banner-refresh"
@@ -80,7 +79,6 @@ import { useConfigProvider } from '@wot-ui/ui'
 import { useTheme } from '../../composables/useTheme'
 import {
   funFactLoading,
-  funFactSource,
   funFactText,
   refreshFunFact,
   refreshFunFactOnLaunch
@@ -188,16 +186,6 @@ const onToolClick = (item: ToolItem) => {
   font-weight: 700;
   color: rgba(255, 255, 255, 0.95);
   letter-spacing: 2rpx;
-}
-
-.banner-ai-badge {
-  margin-left: 14rpx;
-  padding: 3rpx 14rpx;
-  font-size: 19rpx;
-  font-weight: 600;
-  color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.22);
-  border-radius: 999rpx;
 }
 
 .banner-refresh {
