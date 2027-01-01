@@ -31,10 +31,6 @@
           v-if="funFactLoading && funFactText"
           class="stream-cursor"
         >▍</text></text>
-
-      <view class="banner-foot">
-        <text class="banner-foot-text">{{ funFactSource === 'ai' ? '每次进入小程序为你更新一条' : '内置精选冷知识 · 接入 AI 可实时生成' }}</text>
-      </view>
     </view>
 
     <view class="search-wrap">
@@ -166,7 +162,7 @@ const onToolClick = (item: ToolItem) => {
 .banner {
   position: relative;
   overflow: hidden;
-  min-height: 230rpx;
+  min-height: 208rpx;
   padding: 30rpx 32rpx 28rpx;
   border-radius: 24rpx;
   background: linear-gradient(135deg, var(--wot-primary-6) 0%, var(--wot-primary-5) 100%);
@@ -282,16 +278,6 @@ const onToolClick = (item: ToolItem) => {
   50% {
     opacity: 0;
   }
-}
-
-.banner-foot {
-  position: relative;
-  margin-top: 18rpx;
-}
-
-.banner-foot-text {
-  font-size: 20rpx;
-  color: rgba(255, 255, 255, 0.75);
 }
 
 .banner-circle {
