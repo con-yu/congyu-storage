@@ -55,7 +55,7 @@
             placeholder-class="input-placeholder"
           />
         </view>
-        <text class="field-hint">最多 20 个字，修改后直播间里的昵称也会同步更新</text>
+        <text class="field-hint">最多 20 个字，修改后会同步更新你的个人资料</text>
       </view>
 
       <view class="footer">

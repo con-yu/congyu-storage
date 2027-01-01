@@ -55,15 +55,6 @@ export function avatarStyleFor(name: string): { bg: string; text: string } {
   return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length]
 }
 
-const NAME_COLORS = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#fb923c', '#2dd4bf']
-
-export function nameColorFor(idOrName: string | number): string {
-  const str = String(idOrName)
-  let hash = 0
-  for (let i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) % 99991
-  return NAME_COLORS[Math.abs(hash) % NAME_COLORS.length]
-}
-
 function saveProfileLocal() {
   try {
     uni.setStorageSync(STORAGE_KEY, { ...profile.value })
@@ -146,7 +137,7 @@ export function maybeShowProfileGuide() {
   guideOpening = true
   uni.showModal({
     title: '完善头像和昵称',
-    content: '设置头像和昵称后，在直播间发言、进房提示和成员列表里会展示你的名字与头像。',
+    content: '设置头像和昵称后，会在你的个人资料页和后续新功能里展示。',
     confirmText: '去设置',
     cancelText: '以后再说',
     success: ({ confirm }) => {

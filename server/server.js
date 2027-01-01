@@ -97,7 +97,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ai_models_user ON ai_models(user_id, sort_order ASC);
 `)
 
-// users 表平滑增加昵称与头像字段（全局共享头像昵称，供 Chorus 直播等业务使用）
+// users 表平滑增加昵称与头像字段（全局头像昵称）
 const userColumns = db.prepare('PRAGMA table_info(users)').all().map((col) => col.name)
 if (!userColumns.includes('nickname')) {
   db.exec("ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''")
@@ -767,12 +767,6 @@ async function route(req, res) {
     return
   }
 
-  if (pathname === '/live/rooms' && method === 'GET') {
-    requireUserId(req)
-    sendJson(res, 200, { rooms: liveApi ? liveApi.listActiveRooms() : [] })
-    return
-  }
-
   if (pathname === '/notes' && method === 'GET') {
     await handleListNotes(req, res, requireUserId(req))
     return
@@ -826,14 +820,6 @@ const server = http.createServer((req, res) => {
     }
   })
 })
-
-// 挂载 Chorus 直播 WebSocket（/storage-api/ws），与主服务共用 users 表与 JWT
-let liveApi = null
-try {
-  liveApi = require('./live').initLive({ server, db, verifyToken, getUserProfile })
-} catch (err) {
-  console.error('[storage-api] failed to init live websocket:', err)
-}
 
 server.listen(PORT, HOST, () => {
   console.log(`[storage-api] listening on http://${HOST}:${PORT} data=${DATA_DIR}`)

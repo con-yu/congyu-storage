@@ -50,17 +50,16 @@ src/
 ├── config.ts                   # 云端后端接口根地址（CLOUD_API_BASE）
 ├── utils/
 │   ├── request.ts              # 微信静默登录、token 注入、401 自动重登重试、图片上传
-│   ├── apiLog.ts               # 业务网络请求/响应控制台日志工具（敏感字段自动脱敏）
-│   └── liveSocket.ts           # Chorus 直播 WebSocket 单例客户端（鉴权、心跳、重连、订阅分发）
+│   └── apiLog.ts               # 业务网络请求/响应控制台日志工具（敏感字段自动脱敏）
 ├── composables/
 │   ├── useTheme.ts             # 全局动态主题管理（预设色板、持久化、TabBar 换色）
-│   ├── useIdeaNotes.ts         # 实验台便签数据模型、云端/本地双模式 CRUD、图片存删与纸色/标签常量
+│   ├── useIdeaNotes.ts         # 便签数据模型、云端/本地双模式 CRUD、图片存删与纸色/标签常量
 │   ├── usePasswordGen.ts       # 密码生成算法（拒绝采样随机数、规则约束、熵值评估、短语词库、剪贴板自动清理）
 │   ├── useAiModels.ts          # 全局 AI 模型配置（云端/本地双模式）、供应商预置及 OpenAI 兼容请求
 │   ├── useCloudSync.ts         # 首次登录迁移本机旧数据到云端、刷新本地镜像缓存、同步用户资料
 │   ├── useUserProfile.ts       # 全局头像与昵称状态（共用后端 users 表、本地缓存、默认昵称头像）
 │   ├── useNoteTags.ts          # 可配置便签分类状态（增删改、改名/删除联动便签、云端配置同步）
-│   └── useFunFact.ts           # 首页 AI 冷知识状态（流式生成、启动自动刷新、内置精选兜底与本地缓存）
+│   └── useFunFact.ts           # 首页 AI 冷知识状态（流式生成、启动自动刷新、无模型/失败整块隐藏与本地缓存）
 ├── components/
 │   ├── AiModelPopup.vue        # 添加/编辑 AI 模型弹窗（浅色主题风格、可折叠 Base URL）
 │   ├── UserProfilePopup.vue    # 全局个人资料编辑弹窗（chooseAvatar 选头像 + nickname 昵称输入）
@@ -72,9 +71,6 @@ src/
 │   │   └── index.vue           # AI 模型管理页（拖拽排序、首位默认、连通性测试）
 │   ├── password/
 │   │   └── index.vue           # 密码生成工具页（极客仪表盘风、多模式与丰富规则配置）
-│   ├── chorus/
-│   │   ├── hall.vue            # Chorus 直播大厅（成员头像墙、正在直播列表、开启/进入/关播）
-│   │   └── room.vue            # Chorus 直播间（共享公屏仅房主可改、飘屏弹幕、实时列表、观众面板）
 │   └── lab/
 │       ├── index.vue           # 便签笔记：便签拼贴墙主页
 │       └── edit.vue            # 便签笔记：新建/编辑便签页
@@ -82,13 +78,11 @@ src/
 └── wot-components.d.ts         # 按需声明实际使用的 Wot UI 全局组件类型
 
 server/                         # 后端服务源码（部署到服务器 /opt/storage-backend）
-├── server.js                   # Node HTTP 服务（登录/个人资料/便签/图片上传/AI 模型同步 + 挂载直播模块）
-├── live.js                     # Chorus 直播模块（ws WebSocket、大厅/多房间广播、房主权限、72h 定时清理）
-├── package.json                # 后端依赖声明（ws，本地打包上传 node_modules/ws 到服务器）
-├── backup.js                   # 每日备份脚本（整个 storage.db 含直播表在线快照 + uploads，保留 14 天）
+├── server.js                   # Node HTTP 服务（登录/个人资料/便签分类/便签/图片上传/AI 模型同步，零第三方依赖）
+├── backup.js                   # 每日备份脚本（整个 storage.db 在线快照 + uploads，保留 14 天）
 ├── .env.example                # 环境变量示例（真实 .env 只在服务器保存）
 └── deploy/
-    ├── nginx.conf              # Nginx /storage-api/ 反代、ws Upgrade 精确匹配与 uploads 静态服务配置
+    ├── nginx.conf              # Nginx /storage-api/ 反代与 uploads 静态服务配置
     ├── storage-api.service     # systemd 服务定义
     └── storage-api-backup.cron # 每日 04:15 备份定时任务
 ```
@@ -135,27 +129,13 @@ server/                         # 后端服务源码（部署到服务器 /opt/s
 | `PUT /notes/:id` · `DELETE /notes/:id` | 更新 / 删除（校验归属，自动清理被移除的图片文件） |
 | `POST /upload` | 原始二进制上传图片（jpg/png/gif/webp，≤10MB，返回 HTTPS 地址） |
 | `GET /ai-models` · `PUT /ai-models` | 读取 / 整表保存有序 AI 模型配置（API Key 以 AES-256-GCM 密文落库） |
-| `GET /live/rooms` | 查询当前正在直播的房间列表（需 token） |
 | `GET /note-tags` · `PUT /note-tags` | 获取 / 保存当前用户自定义便签分类（存 `note_tag_configs` 表，未自定义返回默认三项 `customized:false`）；PUT 支持携带 `renames`（事务内批量重命名便签分类）与 `removed`（把被删分类的便签改为无标签），分类最多 20 个、每个 1~10 字且不重复 |
-
-### Chorus 直播 WebSocket（`wss://www.conyu.top/storage-api/ws`）
-
-- 连接后首包必须发送 `{ "type": "auth", "token": "<JWT>", "device": "mobile|desktop" }`（token 不放 URL 参数防止写入 Nginx 访问日志），鉴权成功后服务端回 `ready`（含大厅成员列表与正在直播房间列表），并在失效 token 时关闭连接（code 4001）。
-- 客户端 → 服务端消息：`ping`（应用层心跳，服务端回 `pong`；超 75s 无心跳服务端断开）、`open_room { title, reqId }`、`join_room { roomId, silent }`、`leave_room`、`chat { text }`（≤60 字、0.8s 限流）、`edit-screen { content }`（仅房主）、`room-settings { title }`（仅房主）、`revoke { id }`（本人弹幕或房主删他人）、`clear-room`（仅房主）、`close_room`（仅房主）。
-- 服务端 → 客户端消息：`ready`、`hall-members`（大厅成员头像墙列表）、`rooms-list`（正在直播房间列表）、`room-opened`（仅发给开播请求者并带 `reqId`）、`room-state`（进房快照：最近 50 条消息 + 房间信息 + 在线人数）、`message`（含 `chat` 弹幕 / `join`「XXX来了」/ `system` 系统消息）、`room-users`、`screen`、`room-info`、`revoke`、`room-cleared`、`room-closed`、`error`。
-- 数据与清理：新增 `live_rooms`、`live_messages` 两张表与 `users` 同库；历史弹幕关联 `users` 实时取最新昵称头像；定时任务**每 10 分钟（及进程启动时）**删除创建超过 **72 小时**的消息，并删除 `status='closed'` 且最后活跃超过 **72 小时**的房间及剩余消息；大厅只展示 `status='live'` 的房间。
-- 注意当前 `conyu.top` 未备案：开发阶段微信开发者工具勾「不校验合法域名」或真机开启「调试模式」即可连 `wss://`；未来正式版需配置 `socket 合法域名`（wss 域名）。
 
 ### 后端更新部署
 
 ```bash
-# 上传后端代码（server.js / live.js / package.json / deploy 配置）
-bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" server.js live.js backup.js package.json package-lock.json .env.example deploy/nginx.conf deploy/storage-api.service deploy/storage-api-backup.cron
-# 若新增了依赖（如 ws），在本地 server/ 下 npm install 后打包 node_modules 上传解压（upload.sh 默认排除 node_modules）
-COPYFILE_DISABLE=1 tar czf server/ws-deps.tar.gz -C server node_modules
-bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" ws-deps.tar.gz
-bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "cd /opt/storage-backend && tar xzf ws-deps.tar.gz && rm -f ws-deps.tar.gz"
-# 本地删除临时压缩包：rm -f server/ws-deps.tar.gz
+# 上传后端代码（server.js / backup.js / deploy 配置）
+bash ~/.codebuddy/skills/server-deploy/scripts/upload.sh "server" "/opt/storage-backend" server.js backup.js .env.example deploy/nginx.conf deploy/storage-api.service deploy/storage-api-backup.cron
 # 重启服务并验证
 bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "systemctl restart storage-api && curl -s http://127.0.0.1/storage-api/health"
 ```
