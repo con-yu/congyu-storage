@@ -33,7 +33,19 @@ export function getPaperColor(key: string): PaperColor {
   return PAPER_COLORS.find((item) => item.key === key) || PAPER_COLORS[0]
 }
 
-export const NOTE_TAGS = ['脑洞点子', '生活灵感', '待实现']
+export const NOTE_TAGS = ['随手记', '生活记录', '待办事项']
+
+// 旧版本标签映射到新标签，保证已有便签标签仍匹配分类筛选
+const LEGACY_TAG_MAP: Record<string, string> = {
+  脑洞点子: '随手记',
+  生活灵感: '生活记录',
+  待实现: '待办事项'
+}
+
+export function normalizeTag(tag: string): string {
+  const value = String(tag || '')
+  return LEGACY_TAG_MAP[value] || value
+}
 
 const STORAGE_KEY = 'idea_lab_notes_v1'
 
@@ -57,7 +69,7 @@ export function loadNotes(): IdeaNote[] {
           remark: item.remark || '',
           images: Array.isArray(item.images) ? item.images : [],
           colorKey: item.colorKey || 'cream',
-          tag: item.tag || '',
+          tag: normalizeTag(item.tag || ''),
           pinned: Boolean(item.pinned),
           createdAt: Number(item.createdAt) || Date.now(),
           updatedAt: Number(item.updatedAt) || Date.now()
@@ -84,7 +96,7 @@ function normalizeCloudNote(raw: any): IdeaNote {
     remark: typeof raw.remark === 'string' ? raw.remark : '',
     images: Array.isArray(raw.images) ? raw.images.map(String) : [],
     colorKey: raw.colorKey || 'cream',
-    tag: raw.tag || '',
+    tag: normalizeTag(raw.tag || ''),
     pinned: Boolean(raw.pinned),
     createdAt: Number(raw.createdAt) || Date.now(),
     updatedAt: Number(raw.updatedAt) || Date.now()
@@ -172,7 +184,7 @@ function normalizeDraft(draft: NoteDraft): NoteDraft {
     remark: draft.remark.trim(),
     images: [...draft.images],
     colorKey: draft.colorKey,
-    tag: draft.tag,
+    tag: normalizeTag(draft.tag),
     pinned: draft.pinned
   }
 }

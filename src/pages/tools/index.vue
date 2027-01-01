@@ -76,7 +76,7 @@ const keyword = ref('')
 const tools: ToolItem[] = [
   {
     name: '便签笔记',
-    desc: '随手记录灵感与想法',
+    desc: '随手记录文字与日常',
     icon: 'edit',
     color: '#0d9488',
     bgColor: '#e6f7f5',

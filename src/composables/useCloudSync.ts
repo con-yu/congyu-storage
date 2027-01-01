@@ -1,5 +1,5 @@
 import { cloudRequest, initCloud, uploadCloudImage } from '../utils/request'
-import { loadNotes, replaceNotesCache, type IdeaNote } from './useIdeaNotes'
+import { loadNotes, normalizeTag, replaceNotesCache, type IdeaNote } from './useIdeaNotes'
 import { loadAiModels, replaceAiModelsCache, type AiModelItem } from './useAiModels'
 import { syncUserProfileFromCloud } from './useUserProfile'
 
@@ -14,7 +14,7 @@ function normalizeCloudNote(raw: any): IdeaNote {
     remark: typeof raw.remark === 'string' ? raw.remark : '',
     images: Array.isArray(raw.images) ? raw.images.map(String) : [],
     colorKey: raw.colorKey || 'cream',
-    tag: raw.tag || '',
+    tag: normalizeTag(raw.tag || ''),
     pinned: Boolean(raw.pinned),
     createdAt: Number(raw.createdAt) || Date.now(),
     updatedAt: Number(raw.updatedAt) || Date.now()

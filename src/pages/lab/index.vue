@@ -294,7 +294,7 @@ const goEdit = (id?: string) => {
 const openActions = (note: IdeaNote) => {
   if (removingIds.value.includes(note.id)) return
   uni.showActionSheet({
-    itemList: [note.pinned ? '取消图钉置顶' : '钉到实验板顶部', '编辑便签', '删除便签'],
+    itemList: [note.pinned ? '取消置顶' : '置顶便签', '编辑便签', '删除便签'],
     success: ({ tapIndex }) => {
       if (tapIndex === 0) {
         toggleNotePin(note.id)
@@ -316,7 +316,7 @@ const openActions = (note: IdeaNote) => {
 const confirmDelete = (note: IdeaNote) => {
   dialog
     .confirm({
-      title: '丢掉这张灵感？',
+      title: '删除这张便签？',
       msg: '便签和里面的图片都会被移除，不可恢复。',
       confirmButtonText: '删除'
     })

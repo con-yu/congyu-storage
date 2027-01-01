@@ -14,7 +14,7 @@
           :maxlength="-1"
           :style="{ color: paper.text }"
           :placeholder-style="`color: ${paper.subText}`"
-          :placeholder="polishLoading && !content ? 'AI 正在帮你润色文字…' : '此刻在想什么？写下你的奇思妙想…'"
+          :placeholder="polishLoading && !content ? 'AI 正在帮你润色文字…' : '在这里记下今天的想法、备忘或待办…'"
         />
 
         <view class="remark-box">
@@ -29,7 +29,7 @@
             :maxlength="-1"
             :style="{ color: paper.subText }"
             :placeholder-style="`color: ${paper.subText}; opacity: 0.7`"
-            placeholder="补充一点备注、灵感来源或下一步想法…（选填）"
+            placeholder="补充一点备注、背景说明或下一步计划…（选填）"
           />
         </view>
       </view>
@@ -94,7 +94,7 @@
 
       <!-- 标签选择 -->
       <view class="section-card">
-        <text class="section-title">灵感分类</text>
+        <text class="section-title">便签分类</text>
         <view class="tag-row">
           <view
             v-for="item in tagOptions"
@@ -132,7 +132,7 @@
       <view class="section-card pin-row" @click="pinned = !pinned">
         <view class="pin-left">
           <wd-icon name="pushpin" size="34rpx" color="#e5484d" />
-          <text class="pin-label">钉在实验板顶部</text>
+          <text class="pin-label">置顶这张便签</text>
         </view>
         <wd-switch v-model="pinned" @click.stop />
       </view>
@@ -144,7 +144,7 @@
           <text class="delete-text">删除</text>
         </view>
         <view class="save-wrap">
-          <wd-button type="primary" size="large" block round @click="onSave">保存灵感</wd-button>
+          <wd-button type="primary" size="large" block round @click="onSave">保存便签</wd-button>
         </view>
       </view>
 
@@ -261,7 +261,7 @@ const POLISH_STYLES: PolishStyle[] = [
     key: 'humor',
     name: '轻松幽默',
     instruction:
-      '做幽默润色：用轻松俏皮、带一点脑洞趣味的方式改写，让人会心一笑，保持自然真诚不尬聊，不要生硬玩梗或过度夸张。'
+      '做幽默润色：用轻松俏皮、带一点俏皮趣味的方式改写，让人会心一笑，保持自然真诚不尬聊，不要生硬玩梗或过度夸张。'
   },
   {
     key: 'formal',
