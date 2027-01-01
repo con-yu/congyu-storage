@@ -147,6 +147,109 @@ async function handleUpdateProfile(req, res, userId) {
   sendJson(res, 200, { user: getUserProfile(userId) })
 }
 
+// ---------------- 便签分类配置（用户可增删改） ----------------
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS note_tag_configs (
+    user_id INTEGER PRIMARY KEY,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    customized INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )
+`)
+
+const DEFAULT_NOTE_TAGS = ['随手记', '生活记录', '待办事项']
+const MAX_NOTE_TAGS = 20
+const MAX_TAG_CHARS = 10
+
+function cleanTagNameInput(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .replace(/[\r\n\t\u0000-\u001f]+/g, ' ')
+    .trim()
+}
+
+function validateTagList(rawTags) {
+  if (!Array.isArray(rawTags)) throw httpError(400, 'tags 必须是数组')
+  if (rawTags.length > MAX_NOTE_TAGS) throw httpError(400, `分类最多 ${MAX_NOTE_TAGS} 个`)
+  const cleaned = []
+  const seen = new Set()
+  for (const item of rawTags) {
+    const name = cleanTagNameInput(item)
+    const len = Array.from(name).length
+    if (len < 1 || len > MAX_TAG_CHARS) throw httpError(400, `分类名称需为 1~${MAX_TAG_CHARS} 个字`)
+    if (seen.has(name)) throw httpError(400, `分类名称重复：${name}`)
+    seen.add(name)
+    cleaned.push(name)
+  }
+  return cleaned
+}
+
+function handleGetNoteTags(req, res, userId) {
+  const row = db.prepare('SELECT tags_json, customized FROM note_tag_configs WHERE user_id = ?').get(userId)
+  if (!row) {
+    sendJson(res, 200, { tags: [...DEFAULT_NOTE_TAGS], customized: false })
+    return
+  }
+  try {
+    const tags = JSON.parse(row.tags_json || '[]')
+    sendJson(res, 200, { tags: Array.isArray(tags) ? tags : [], customized: Boolean(row.customized) })
+  } catch {
+    sendJson(res, 200, { tags: [...DEFAULT_NOTE_TAGS], customized: false })
+  }
+}
+
+async function handleSaveNoteTags(req, res, userId) {
+  const body = await readJsonBody(req)
+  const tags = validateTagList(body.tags)
+
+  // 改名映射：{ 旧分类名: 新分类名 }
+  const renames = []
+  if (body.renames && typeof body.renames === 'object' && !Array.isArray(body.renames)) {
+    for (const [fromRaw, toRaw] of Object.entries(body.renames)) {
+      const from = cleanTagNameInput(fromRaw)
+      const to = cleanTagNameInput(toRaw)
+      if (from && from !== to) {
+        renames.push({ from, to })
+      }
+    }
+  }
+  // 删除的分类：对应便签改为无标签（归入未分类）
+  const removed = []
+  if (Array.isArray(body.removed)) {
+    for (const r of body.removed) {
+      const name = cleanTagNameInput(r)
+      if (name && !removed.includes(name)) removed.push(name)
+    }
+  }
+
+  let updatedCount = 0
+  const ts = nowMs()
+  db.exec('BEGIN')
+  try {
+    const updTag = db.prepare('UPDATE notes SET tag = ? WHERE user_id = ? AND tag = ?')
+    for (const item of renames) {
+      updatedCount += Number(updTag.run(item.to, userId, item.from).changes || 0)
+    }
+    for (const name of removed) {
+      updatedCount += Number(updTag.run('', userId, name).changes || 0)
+    }
+    db.prepare(
+      `INSERT INTO note_tag_configs (user_id, tags_json, customized, updated_at) VALUES (?, ?, 1, ?)
+       ON CONFLICT(user_id) DO UPDATE SET tags_json = excluded.tags_json, customized = 1, updated_at = excluded.updated_at`
+    ).run(userId, JSON.stringify(tags), ts)
+    db.exec('COMMIT')
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {
+      // 忽略
+    }
+    throw err
+  }
+
+  sendJson(res, 200, { tags, customized: true, updatedCount })
+}
+
 // ---------------- 工具函数 ----------------
 
 function nowMs() {
@@ -651,6 +754,16 @@ async function route(req, res) {
 
   if (pathname === '/me/profile' && method === 'PUT') {
     await handleUpdateProfile(req, res, requireUserId(req))
+    return
+  }
+
+  if (pathname === '/note-tags' && method === 'GET') {
+    handleGetNoteTags(req, res, requireUserId(req))
+    return
+  }
+
+  if (pathname === '/note-tags' && method === 'PUT') {
+    await handleSaveNoteTags(req, res, requireUserId(req))
     return
   }
 

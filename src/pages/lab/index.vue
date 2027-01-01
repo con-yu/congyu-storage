@@ -12,6 +12,10 @@
         >
           {{ item.label }}
         </view>
+        <view class="chip chip-manage" hover-class="chip-manage-hover" @click="tagManagerVisible = true">
+          <wd-icon name="settings" size="24rpx" color="var(--wot-primary-6)" />
+          <text class="chip-manage-text">管理分类</text>
+        </view>
       </view>
       <view class="meta-bar">
         <text class="meta-hint">点击编辑 · 长按（或点 ⋮）置顶与删除</text>
@@ -168,6 +172,7 @@
         <wd-icon name="plus" size="52rpx" color="#ffffff" />
       </view>
 
+      <note-tag-manager-popup v-model="tagManagerVisible" @changed="onTagsChanged" />
       <wd-dialog />
       <wd-toast />
     </view>
@@ -175,14 +180,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
+import NoteTagManagerPopup from '../../components/NoteTagManagerPopup.vue'
 import { useTheme } from '../../composables/useTheme'
 import {
-  NOTE_TAGS,
   deleteNoteById,
   formatNoteTime,
   getNoteTilt,
@@ -191,6 +196,7 @@ import {
   toggleNotePin,
   type IdeaNote
 } from '../../composables/useIdeaNotes'
+import { useNoteTags } from '../../composables/useNoteTags'
 import { syncCloudData } from '../../composables/useCloudSync'
 
 const { themeVars } = useTheme()
@@ -206,11 +212,28 @@ const removingIds = ref<string[]>([])
 let isFirstLoad = true
 let animSeedIndex = 0
 
-const filterOptions = [
+const { noteTags } = useNoteTags()
+const tagManagerVisible = ref(false)
+
+const filterOptions = computed(() => [
   { key: 'all', label: '全部' },
-  ...NOTE_TAGS.map((tag) => ({ key: tag, label: tag })),
+  ...noteTags.value.map((tag) => ({ key: tag, label: tag })),
   { key: '__untagged__', label: '未分类' }
-]
+])
+
+watch(noteTags, (list) => {
+  if (activeTag.value !== 'all' && activeTag.value !== '__untagged__' && !list.includes(activeTag.value)) {
+    activeTag.value = 'all'
+  }
+})
+
+const onTagsChanged = (payload: { type: 'add' | 'rename' | 'delete'; oldName?: string; name?: string }) => {
+  if (payload.type === 'rename' && payload.oldName && payload.name && activeTag.value === payload.oldName) {
+    activeTag.value = payload.name
+  } else if (payload.type === 'delete' && payload.oldName && activeTag.value === payload.oldName) {
+    activeTag.value = 'all'
+  }
+}
 
 const applyNotes = (fresh: IdeaNote[]) => {
   const prevIds = new Set(notes.value.map((item) => item.id))
@@ -371,6 +394,24 @@ const confirmDelete = (note: IdeaNote) => {
   font-weight: 600;
   background-color: var(--wot-primary-6);
   border-color: var(--wot-primary-6);
+}
+
+.chip-manage {
+  display: flex;
+  align-items: center;
+  background-color: var(--wot-primary-1);
+  border-color: var(--wot-primary-2, var(--wot-primary-1));
+}
+
+.chip-manage-hover {
+  opacity: 0.8;
+}
+
+.chip-manage-text {
+  margin-left: 6rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--wot-primary-6);
 }
 
 .meta-bar {

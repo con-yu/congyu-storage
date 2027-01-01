@@ -94,7 +94,13 @@
 
       <!-- 标签选择 -->
       <view class="section-card">
-        <text class="section-title">便签分类</text>
+        <view class="section-head">
+          <text class="section-title">便签分类</text>
+          <view class="tag-manage-link" hover-class="btn-hover" @click="tagManagerVisible = true">
+            <wd-icon name="settings" size="22rpx" color="var(--wot-primary-6)" />
+            <text class="tag-manage-text">管理分类</text>
+          </view>
+        </view>
         <view class="tag-row">
           <view
             v-for="item in tagOptions"
@@ -148,6 +154,7 @@
         </view>
       </view>
 
+      <note-tag-manager-popup v-model="tagManagerVisible" @changed="onTagsChanged" />
       <wd-dialog />
       <wd-toast />
     </view>
@@ -160,9 +167,9 @@ import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
+import NoteTagManagerPopup from '../../components/NoteTagManagerPopup.vue'
 import { useTheme } from '../../composables/useTheme'
 import {
-  NOTE_TAGS,
   PAPER_COLORS,
   addNote,
   deleteNoteById,
@@ -173,6 +180,7 @@ import {
   updateNote,
   type NoteDraft
 } from '../../composables/useIdeaNotes'
+import { useNoteTags } from '../../composables/useNoteTags'
 import {
   loadAiModels,
   requestOpenAiChatStream,
@@ -390,10 +398,21 @@ const undoPolish = () => {
   }
 }
 
-const tagOptions = [
+const { noteTags } = useNoteTags()
+const tagManagerVisible = ref(false)
+
+const tagOptions = computed(() => [
   { label: '无标签', value: '' },
-  ...NOTE_TAGS.map((item) => ({ label: item, value: item }))
-]
+  ...noteTags.value.map((item) => ({ label: item, value: item }))
+])
+
+const onTagsChanged = (payload: { type: 'add' | 'rename' | 'delete'; oldName?: string; name?: string }) => {
+  if (payload.type === 'rename' && payload.oldName && payload.name && tag.value === payload.oldName) {
+    tag.value = payload.name
+  } else if (payload.type === 'delete' && payload.oldName && tag.value === payload.oldName) {
+    tag.value = ''
+  }
+}
 
 const chooseImages = () => {
   const remain = MAX_IMAGES - images.value.length
@@ -709,6 +728,19 @@ const confirmDelete = () => {
 .section-count {
   font-size: 24rpx;
   color: #9ca3af;
+}
+
+.tag-manage-link {
+  display: flex;
+  align-items: center;
+  padding: 4rpx 12rpx;
+}
+
+.tag-manage-text {
+  margin-left: 6rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--wot-primary-6);
 }
 
 .color-row {

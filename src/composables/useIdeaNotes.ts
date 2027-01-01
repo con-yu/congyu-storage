@@ -33,7 +33,7 @@ export function getPaperColor(key: string): PaperColor {
   return PAPER_COLORS.find((item) => item.key === key) || PAPER_COLORS[0]
 }
 
-export const NOTE_TAGS = ['随手记', '生活记录', '待办事项']
+// 分类列表改为用户在 useNoteTags.ts 中动态配置；此处保留旧标签映射兼容老数据
 
 // 旧版本标签映射到新标签，保证已有便签标签仍匹配分类筛选
 const LEGACY_TAG_MAP: Record<string, string> = {
