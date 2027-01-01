@@ -25,7 +25,7 @@
     {
       "path": "pages/lab/index",
       "style": {
-        "navigationBarTitleText": "奇思妙想实验台",
+        "navigationBarTitleText": "便签笔记",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black"
       }
@@ -33,7 +33,7 @@
     {
       "path": "pages/lab/edit",
       "style": {
-        "navigationBarTitleText": "记录奇思妙想",
+        "navigationBarTitleText": "写便签",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black"
       }

@@ -212,14 +212,14 @@ onLoad((query) => {
       tag.value = found.tag
       pinned.value = found.pinned
       originalImages = [...found.images]
-      uni.setNavigationBarTitle({ title: '编辑灵感' })
+      uni.setNavigationBarTitle({ title: '编辑便签' })
       return
     }
   }
   // 新建便签默认随机一种纸色，更有惊喜感
   const randomPaper = PAPER_COLORS[Math.floor(Math.random() * PAPER_COLORS.length)]
   colorKey.value = randomPaper.key
-  uni.setNavigationBarTitle({ title: '记录奇思妙想' })
+  uni.setNavigationBarTitle({ title: '写便签' })
 })
 
 onUnload(() => {

@@ -1,36 +1,6 @@
 <template>
   <wd-config-provider>
     <view class="page">
-      <!-- 灵感火花脑洞卡片（AI 实时生成） -->
-      <view class="prompt-card">
-        <view class="prompt-head">
-          <view class="prompt-label">
-            <wd-icon name="bulb" size="30rpx" color="#ffffff" />
-            <text class="prompt-label-text">灵感火花</text>
-            <view class="prompt-ai-badge">AI 生成</view>
-          </view>
-          <view
-            class="prompt-refresh"
-            :class="{ 'prompt-refresh-disabled': promptLoading }"
-            hover-class="prompt-refresh-hover"
-            @click="nextPrompt"
-          >
-            <view class="refresh-icon-wrap" :class="{ 'icon-spin': promptLoading }">
-              <wd-icon name="refresh" size="24rpx" color="#ffffff" />
-            </view>
-            <text class="prompt-refresh-text">{{ promptLoading ? '思考中' : '换一条' }}</text>
-          </view>
-        </view>
-        <text
-          :key="promptFlipKey"
-          class="prompt-text"
-          :class="{ 'prompt-thinking': promptLoading && !promptText }"
-        >{{ promptLoading ? (promptText || 'AI 正在构思脑洞…') : promptText }}<text
-          v-if="promptLoading && promptText"
-          class="stream-cursor"
-        >▍</text></text>
-      </view>
-
       <!-- 分类筛选 -->
       <view class="filter-bar">
         <view
@@ -183,11 +153,11 @@
       <!-- 空状态 -->
       <view v-else class="empty">
         <wd-icon name="bulb" size="96rpx" color="#cbd5e1" />
-        <text class="empty-title">{{ activeTag === 'all' ? '实验板还空着呢' : '这个分类下还没有便签' }}</text>
-        <text class="empty-sub">{{ activeTag === 'all' ? '把脑子里一闪而过的想法贴上来吧' : '换个分类看看，或新建一张试试' }}</text>
+        <text class="empty-title">{{ activeTag === 'all' ? '便签本还空着呢' : '这个分类下还没有便签' }}</text>
+        <text class="empty-sub">{{ activeTag === 'all' ? '把一闪而过的想法或日常小事记下来吧' : '换个分类看看，或新建一张试试' }}</text>
         <view class="empty-btn">
           <wd-button v-if="activeTag === 'all'" type="primary" round @click="goEdit()">
-            贴上第一张灵感
+            写下第一张便签
           </wd-button>
           <wd-button v-else type="primary" plain round @click="activeTag = 'all'">查看全部便签</wd-button>
         </view>
@@ -206,7 +176,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onShow, onUnload } from '@dcloudio/uni-app'
+import { onShow } from '@dcloudio/uni-app'
 import { useConfigProvider } from '@wot-ui/ui'
 import { useDialog } from '@wot-ui/ui/components/wd-dialog'
 import { useToast } from '@wot-ui/ui/components/wd-toast'
@@ -221,11 +191,6 @@ import {
   toggleNotePin,
   type IdeaNote
 } from '../../composables/useIdeaNotes'
-import {
-  loadAiModels,
-  requestOpenAiChatStream,
-  type StreamRequestHandle
-} from '../../composables/useAiModels'
 import { syncCloudData } from '../../composables/useCloudSync'
 
 const { themeVars } = useTheme()
@@ -240,128 +205,6 @@ const enteringIds = ref<string[]>([])
 const removingIds = ref<string[]>([])
 let isFirstLoad = true
 let animSeedIndex = 0
-
-// ---------------- AI 灵感火花（流式 SSE 输出） ----------------
-
-const PROMPT_CACHE_KEY = 'idea_lab_ai_prompt_cache'
-const DEFAULT_PROMPT_HINT = '点右上角「换一条」，让 AI 帮你迸一个新脑洞吧 ✨'
-
-const cachedPrompt = uni.getStorageSync(PROMPT_CACHE_KEY)
-const promptText = ref<string>(typeof cachedPrompt === 'string' && cachedPrompt ? cachedPrompt : DEFAULT_PROMPT_HINT)
-const promptLoading = ref(false)
-const promptFlipKey = ref(0)
-let activeStream: StreamRequestHandle | null = null
-
-onUnload(() => {
-  activeStream?.abort()
-  activeStream = null
-})
-
-const cleanAiPrompt = (raw: string): string => {
-  let s = raw.replace(/\s+/g, ' ').trim()
-  // 去掉模型可能带的序号与前缀（如 “1.”、“脑洞：”、“Q:”）
-  s = s.replace(/^(\d+[.、)]|[-•*])\s*/, '').trim()
-  s = s.replace(/^(脑洞|灵感|创意|问题|问句)\s*[:：]\s*/, '').trim()
-  // 去掉首尾成对引号或书名号
-  const pairs: Array<[string, string]> = [
-    ['「', '」'],
-    ['“', '”'],
-    ['"', '"'],
-    ["'", "'"],
-    ['《', '》']
-  ]
-  for (const [left, right] of pairs) {
-    if (s.length >= 2 && s.startsWith(left) && s.endsWith(right)) {
-      s = s.slice(left.length, s.length - right.length).trim()
-      break
-    }
-  }
-  return s
-}
-
-const showConfigGuide = () => {
-  dialog
-    .confirm({
-      title: '需要先配置 AI 模型',
-      msg: '灵感火花现在由 AI 实时生成。请先在「我的 → AI 模型接入」添加模型，并确认列表第一位是你想用的默认模型。',
-      confirmButtonText: '去配置'
-    })
-    .then(() => {
-      uni.navigateTo({ url: '/pages/ai-model/index' })
-    })
-    .catch(() => {})
-}
-
-const nextPrompt = async () => {
-  if (promptLoading.value) return
-  const defaultModel = loadAiModels()[0]
-  if (!defaultModel) {
-    showConfigGuide()
-    return
-  }
-
-  const previousPrompt = promptText.value !== DEFAULT_PROMPT_HINT ? promptText.value : ''
-  promptLoading.value = true
-  promptText.value = ''
-  promptFlipKey.value += 1
-
-  const streamHandle = requestOpenAiChatStream(
-    defaultModel,
-    [
-      {
-        role: 'system',
-        content:
-          '你是一个充满想象力和生活情趣的脑洞创意官。请给出 1 条新颖、具体、有画面感的脑洞小问题或灵感点子，最好把日常事物和反常的想象结合在一起，轻松有趣，不要老套。要求：只输出这一条脑洞本身，控制在 20~45 个汉字以内，不要序号、不要引号、不要解释、不要任何前缀或 Markdown 格式。'
-      },
-      {
-        role: 'user',
-        content: previousPrompt
-          ? `请生成一个和这条完全不同方向的新脑洞，避免重复或相似：「${previousPrompt}」`
-          : '请给我一个新奇有趣的脑洞问题或灵感点子。'
-      }
-    ],
-    (fullText) => {
-      promptText.value = fullText
-    }
-  )
-  activeStream = streamHandle
-  const result = await streamHandle.promise
-  if (activeStream === streamHandle) activeStream = null
-  promptLoading.value = false
-
-  if (result.ok) {
-    const cleaned = cleanAiPrompt(result.content)
-    if (!cleaned) {
-      promptText.value = previousPrompt || DEFAULT_PROMPT_HINT
-      toast.show({ msg: '这次模型返回为空，再点一次试试', position: 'middle' })
-      return
-    }
-    promptText.value = cleaned
-    uni.setStorageSync(PROMPT_CACHE_KEY, cleaned)
-    return
-  }
-
-  // 失败或中途断网：已有流式部分内容则保留部分内容，否则恢复原脑洞
-  const partial = cleanAiPrompt(result.content)
-  if (partial && partial.length >= 8) {
-    promptText.value = partial
-    toast.show({ msg: '连接中断，已保留已生成的部分内容', duration: 2600, position: 'middle' })
-    return
-  }
-
-  promptText.value = previousPrompt || DEFAULT_PROMPT_HINT
-  if (result.error.includes('已取消')) return
-
-  if (result.error.length > 42 || result.error.includes('合法域名')) {
-    dialog.alert({
-      title: 'AI 生成失败',
-      msg: result.error,
-      confirmButtonText: '知道了'
-    })
-  } else {
-    toast.show({ msg: result.error, duration: 3000, position: 'middle' })
-  }
-}
 
 const filterOptions = [
   { key: 'all', label: '全部' },
@@ -506,137 +349,11 @@ const confirmDelete = (note: IdeaNote) => {
   background-size: 32rpx 32rpx;
 }
 
-.prompt-card {
-  padding: 28rpx 30rpx 32rpx;
-  border-radius: 24rpx;
-  background: linear-gradient(135deg, var(--wot-primary-6), var(--wot-primary-5));
-  box-shadow: 0 12rpx 28rpx rgba(15, 23, 42, 0.1);
-}
-
-.prompt-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.prompt-label {
-  display: flex;
-  align-items: center;
-}
-
-.prompt-label-text {
-  margin-left: 10rpx;
-  font-size: 24rpx;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
-  letter-spacing: 1rpx;
-}
-
-.prompt-ai-badge {
-  margin-left: 14rpx;
-  padding: 3rpx 14rpx;
-  font-size: 19rpx;
-  font-weight: 600;
-  color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.22);
-  border-radius: 999rpx;
-}
-
-.prompt-refresh {
-  display: flex;
-  align-items: center;
-  padding: 6rpx 18rpx;
-  border-radius: 999rpx;
-  background-color: rgba(255, 255, 255, 0.2);
-}
-
-.prompt-refresh-hover {
-  opacity: 0.8;
-}
-
-.prompt-refresh-text {
-  margin-left: 6rpx;
-  font-size: 22rpx;
-  color: #ffffff;
-}
-
-.prompt-refresh-disabled {
-  opacity: 0.82;
-}
-
-.refresh-icon-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.icon-spin {
-  animation: iconSpin 1.1s linear infinite;
-}
-
-@keyframes iconSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.prompt-text {
-  display: block;
-  margin-top: 16rpx;
-  font-size: 32rpx;
-  font-weight: 700;
-  line-height: 1.45;
-  color: #ffffff;
-  animation: flipText 0.38s ease;
-  transition: opacity 0.2s ease;
-}
-
-.prompt-thinking {
-  animation: thinkingPulse 1.4s ease-in-out infinite;
-}
-
-@keyframes thinkingPulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 0.95;
-  }
-}
-
-.stream-cursor {
-  margin-left: 2rpx;
-  font-weight: 400;
-  animation: cursorBlink 0.8s step-end infinite;
-}
-
-@keyframes cursorBlink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0;
-  }
-}
-
-@keyframes flipText {
-  0% {
-    opacity: 0;
-    transform: translateY(16rpx) scale(0.98);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 16rpx;
-  margin-top: 28rpx;
+  margin-top: 4rpx;
 }
 
 .chip {

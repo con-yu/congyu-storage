@@ -75,9 +75,9 @@ const keyword = ref('')
 // 仅展示已上线、可直接跳转的工具，后续新工具完成后在此追加
 const tools: ToolItem[] = [
   {
-    name: '奇思妙想实验台',
-    desc: '灵感便签实验板',
-    icon: 'bulb',
+    name: '便签笔记',
+    desc: '随手记录灵感与想法',
+    icon: 'edit',
     color: '#0d9488',
     bgColor: '#e6f7f5',
     path: '/pages/lab/index'

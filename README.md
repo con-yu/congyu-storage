@@ -73,8 +73,8 @@ src/
 │   │   ├── hall.vue            # Chorus 直播大厅（成员头像墙、正在直播列表、开启/进入/关播）
 │   │   └── room.vue            # Chorus 直播间（共享公屏仅房主可改、飘屏弹幕、实时列表、观众面板）
 │   └── lab/
-│       ├── index.vue           # 奇思妙想实验台：灵感便签拼贴墙主页
-│       └── edit.vue            # 奇思妙想实验台：新建/编辑便签页
+│       ├── index.vue           # 便签笔记：便签拼贴墙主页
+│       └── edit.vue            # 便签笔记：新建/编辑便签页
 ├── static/tabbar/              # 原生 TabBar 普通态及各主题选中态图标
 └── wot-components.d.ts         # 按需声明实际使用的 Wot UI 全局组件类型
 
@@ -179,6 +179,7 @@ bash ~/.codebuddy/skills/server-deploy/scripts/sshrun.sh "systemctl restart stor
 | 2026-12-31 | 修复直播大厅连接报错 `task.onOpen is not a function` | 原因：`uni.connectSocket` 在不传回调参数时会被 uni-app 的 API Promise 化包装，实际返回 Promise 而非 `SocketTask`（此前还误以为类型定义标注有误），导致调用 `task.onOpen` 抛 `TypeError` 进不了大厅连接流程；修复：`src/utils/liveSocket.ts` 改用微信小程序原生 `wx.connectSocket`（原生接口始终同步返回 `WechatMiniprogram.SocketTask`，类型统一改用 `WechatMiniprogram.SocketTask`），非小程序端兜底调用 `uni.connectSocket` 时显式传入 `complete` 回调阻止 Promise 化。 |
 | 2026-12-31 | 修正 WS 连接为真正原生 `globalThis.wx.connectSocket` | 进一步检查编译产物 `vendor.js` 发现 uni-app 的 Vite 插件不仅包装 `uni.connectSocket`，还会把源码里裸写的 `wx` 标识符改写成代理对象 `wx$1`（复制自原生的 proxy），只要调用 `connectSocket` 未传 `success/fail/complete` 回调，`Ut` 包装器同样会把它包成 Promise；最终修复：`src/utils/liveSocket.ts` 改用 `(globalThis as any).wx.connectSocket({ url })`（属性访问不会被裸标识符替换规则改写），编译产物已确认生成 `globalThis.wx.connectSocket(...)` 原生调用，同步返回真实 `SocketTask`。 |
 | 2026-12-31 | 修复直播间消息分支漏 `v-else` 与取消主播进场提示 | 问题：直播间模板列表写了 `v-if="join"`、`v-else-if="system"`，但下方普通弹幕 `<view class="chat-row">` 漏加 `v-else`，导致每条进场提示和系统消息后面都额外渲染一行无 `text` 的普通聊天气泡（表现为「XXX 来了」下面多出一条空消息气泡），且「开启了直播间」同时出现居中系统字和聊天气泡两份；修复：补上 `v-else`（编译产物已验证生成 `wx:else`），前端收到消息时也过滤房主本人的进场提示；同时后端 `server/live.js` 改为**房主进自己的直播间不再写入/广播「来了」**（观众进房仍正常显示「XXX 来了」高亮），历史拉取与定时清理同步过滤/清除房主自进「来了」记录，已在服务器重启生效并清理历史多余行。 |
+| 2026-12-31 | 「奇思妙想实验台」改名「便签笔记」并移除 AI 灵感卡片 | 应用与页面改名：`src/pages.json` 中 `pages/lab/index` 导航标题改为「便签笔记」，`pages/lab/edit` 标题改为「写便签」，`edit.vue` 动态导航标题改为「写便签 / 编辑便签」；工具列表卡片名称改为「便签笔记」、副标题改为「随手记录灵感与想法」、图标改为 `edit`（湖水青配色不变）；页面内空状态文案同步改为「便签本 / 写下第一张便签」。移除主页上方的「灵感火花 AI 生成」卡片：删除 `src/pages/lab/index.vue` 的 `.prompt-card` 模板、`nextPrompt / cleanAiPrompt / showConfigGuide` 及相关 `prompt*` 状态、`activeStream` 流式句柄与 `onUnload` 清理、AI 模块引用和全部 `.prompt-*` 动画样式；便签新增/编辑（含编辑页内保留的 AI 润色功能）、标签筛选、置顶、删除、图片与云端同步均不受影响（存储键 `idea_lab_notes_v1` 与页面路由保持不变，已有便签数据完整保留）。 |
 | 2026-12-31 | AI 润色支持多风格选择 | 便签编辑页 AI 润色新增 5 种预设风格：自然通顺（默认）、精炼短句、文艺有画面、轻松幽默、清晰正式，每种风格有独立的专属润色提示词（均约束保留原意事实、不加标题序号引号解释）；主按钮文案实时显示当前风格（如「AI 润色 · 文艺有画面」），点击直接按当前风格流式润色；下方一排风格胶囊支持点击即切换风格并立即开始润色（正文为空时仅切换不报错）；所选风格持久化到本地记忆；撤销由单次备份升级为多步历史栈（`undoStack`，上限 10 步），连续尝试多种风格可一步步撤销回原稿，撤销按钮显示剩余可撤销步数；某次润色失败只回退本次快照恢复原内容。 |
 | 2026-12-31 | 便签书写新增「AI 润色」 | 便签独立编辑页 `src/pages/lab/edit.vue` 纸张卡下方新增「AI 润色」按钮，调用全局默认模型（`requestOpenAiChatStream`）流式将润色结果直接写回正文输入框；润色规则约束为修正错别字/语病、精炼自然、严格保留原意与语气，不扩写、不加标题序号引号解释，有备注时把备注作为背景上下文供模型理解但不写入正文；润色期间正文框暂时禁用防光标冲突、按钮显示旋转图标与「AI 润色中…」，正文为空或未配置模型时分别给出提示与跳转「AI 模型接入」引导；润色前自动备份原文，完成后显示「撤销润色」按钮一键还原，请求失败自动恢复原稿并提示原因；离开页面自动中止润色流，润色未完成时点击保存会被拦截提示。 |
 | 2026-12-31 | 灵感火花升级为流式输出（SSE） | `useAiModels.ts` 新增 `requestOpenAiChatStream`：微信小程序端通过 `wx.request` 开启 `enableChunked: true` 配合 `RequestTask.onChunkReceived` 接收 SSE 分块流（基础库 ≥2.20.2），非小程序端自动回退非流式请求；实现纯 JS 增量 UTF-8 解码器防止跨 chunk 汉字截断乱码（不依赖 TextDecoder），维护 SSE 行缓冲区仅处理完整 `data:` 行、忽略 `[DONE]` 与心跳注释，只读取 `delta.content`（过滤推理模型的 `reasoning_content` 思考过程），同 chunk 内多个 token 合并回调减少 `setData`；实验台卡片逐字流式展示脑洞并带闪烁光标「▍」，首个内容 token 到达前显示「AI 正在构思脑洞…」等待态；流式文本更新不再重挂 DOM 节点（改按请求会话 key 触发一次翻牌动画）；若中途断网但已有部分内容则保留部分脑洞并提示，离开页面 `onUnload` 自动 `abort()` 中止请求。 |

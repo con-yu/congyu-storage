@@ -347,7 +347,7 @@ function extractTextContent(raw: unknown): string {
   return ''
 }
 
-// 通用非流式对话请求（供灵感火花等需要 AI 能力的模块复用）
+// 通用非流式对话请求（供需要 AI 能力的模块复用，也作为流式请求的非小程序端兜底）
 export function requestOpenAiChat(
   model: Pick<AiModelItem, 'baseUrl' | 'modelName' | 'apiKey'>,
   messages: OpenAiChatMessage[],
