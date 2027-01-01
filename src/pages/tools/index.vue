@@ -128,14 +128,6 @@ const tools: ToolItem[] = [
     bgColor: '#fff0e8',
     path: '/pages/password/index'
   },
-  {
-    name: 'Chorus 直播',
-    desc: '大厅与实时弹幕',
-    icon: 'mic',
-    color: '#7c3aed',
-    bgColor: '#f1ebff',
-    path: '/pages/chorus/hall'
-  }
 ]
 
 const filteredTools = computed(() => {
