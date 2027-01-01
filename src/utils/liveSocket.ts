@@ -32,7 +32,25 @@ const AUTH_TIMEOUT = 15000
 function logWs(direction: string, payload: any) {
   if (!API_LOG_ENABLED) return
   if (payload && (payload.type === 'ping' || payload.type === 'pong')) return
-  console.log(`[WS ${direction}]`, payload)
+  const iconMap: Record<string, string> = {
+    发送: '📤',
+    接收: '📥',
+    '连接已打开': '🟢',
+    连接关闭: '🔴',
+    连接错误: '❌',
+    连接: '⚠️',
+    状态: 'ℹ️',
+    发送失败: '⚠️',
+    发送异常: '⚠️'
+  }
+  const icon = iconMap[direction] || 'ℹ️'
+  if (direction === '接收') {
+    console.log(`${icon} [WS ${direction}]`, payload)
+  } else if (direction === '连接错误' || direction === '发送失败' || direction === '发送异常') {
+    console.warn(`${icon} [WS ${direction}]`, payload)
+  } else {
+    console.log(`${icon} [WS ${direction}]`, payload)
+  }
 }
 
 function detectDevice(): string {

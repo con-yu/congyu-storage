@@ -33,9 +33,9 @@ export function sanitizeForLog<T>(value: T): T {
 export function logApiRequest(scene: string, method: string, url: string, payload?: unknown) {
   if (!API_LOG_ENABLED) return
   if (payload === undefined) {
-    console.log(`[API 请求] ${scene} | ${method} ${url}`)
+    console.log(`📤 [API 请求] ${scene} | ${method} ${url}`)
   } else {
-    console.log(`[API 请求] ${scene} | ${method} ${url}`, sanitizeForLog(payload))
+    console.log(`📤 [API 请求] ${scene} | ${method} ${url}`, sanitizeForLog(payload))
   }
 }
 
@@ -49,12 +49,16 @@ export function logApiResponse(
   durationMs?: number
 ) {
   if (!API_LOG_ENABLED) return
+  const numericStatus = typeof statusCode === 'number' ? statusCode : Number(statusCode)
+  const isSuccess = Number.isFinite(numericStatus) && numericStatus >= 200 && numericStatus < 400
+  const icon = isSuccess ? '✅' : '❌'
   const timePart = typeof durationMs === 'number' ? ` (${durationMs}ms)` : ''
-  console.log(`[API 响应] ${scene} | ${statusCode} ${method} ${url}${timePart}`, sanitizeForLog(data))
+  const logger = isSuccess ? console.log : console.warn
+  logger(`${icon} [API 响应] ${scene} | ${statusCode} ${method} ${url}${timePart}`, sanitizeForLog(data))
 }
 
 // 打印网络失败 / 异常
 export function logApiError(scene: string, method: string, url: string, error: unknown) {
   if (!API_LOG_ENABLED) return
-  console.warn(`[API 失败] ${scene} | ${method} ${url}`, error)
+  console.warn(`❌ [API 失败] ${scene} | ${method} ${url}`, error)
 }
