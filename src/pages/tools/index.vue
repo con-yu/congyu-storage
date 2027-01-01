@@ -1,7 +1,7 @@
 <template>
   <wd-config-provider>
   <view class="page">
-    <view class="banner">
+    <view v-if="funFactVisible" class="banner">
       <view class="banner-circle banner-circle-lg"></view>
       <view class="banner-circle banner-circle-sm"></view>
 
@@ -80,8 +80,9 @@ import { useTheme } from '../../composables/useTheme'
 import {
   funFactLoading,
   funFactText,
+  funFactVisible,
   refreshFunFact,
-  refreshFunFactOnLaunch
+  syncFunFactOnShow
 } from '../../composables/useFunFact'
 
 const { themeVars, applyTabBar } = useTheme()
@@ -89,8 +90,8 @@ useConfigProvider({ themeVars })
 
 onShow(() => {
   applyTabBar()
-  // 进入小程序时自动刷新一条冷知识（同一次会话只自动触发一次）
-  refreshFunFactOnLaunch()
+  // 进入小程序时自动刷新一条冷知识；未配模型/失败时整块隐藏
+  syncFunFactOnShow()
 })
 
 const onRefreshFact = () => {
